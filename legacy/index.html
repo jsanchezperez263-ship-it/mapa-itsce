@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MAPA Estudiantil - TecNM Centla</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    // Paleta institucional: Pantone 294 C (azul), Cool Gray 10 C (gris) y negro
+    window.tailwind = window.tailwind || {};   // por si no hay internet y Tailwind no cargó
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            azul: { DEFAULT: "#002F6C", claro: "#2F6DB5" },
+            gris: { DEFAULT: "#63666A", claro: "#B4B6B8", oscuro: "#26282A", fondo: "#121314" }
+          }
+        }
+      }
+    };
+  </script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="bg-black text-white font-sans">
+
+  <!-- ========== PANTALLA 1: BIENVENIDA ========== -->
+  <div id="pantallaInicio" class="fondo-mapa relative min-h-screen flex items-center justify-center px-6 py-12 overflow-hidden">
+    <!-- Decoración: ruta animada entre dos puntos, como en el mapa -->
+    <svg class="absolute inset-0 w-full h-full pointer-events-none opacity-55" viewBox="0 0 1000 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <path class="ruta-deco" d="M80 520 C 250 380, 330 560, 500 430 S 780 250, 930 90" fill="none" stroke="#f97316" stroke-width="3" stroke-linecap="round" stroke-dasharray="10 12"/>
+      <circle cx="80" cy="520" r="9" fill="#34d399"/>
+      <circle cx="930" cy="90" r="9" fill="#f43f5e"/>
+    </svg>
+
+    <div class="relative z-10 w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 items-center gap-10">
+      <!-- Columna izquierda: texto y acción -->
+      <div class="lg:col-span-7 flex flex-col items-center lg:items-start text-center lg:text-left">
+        <!-- Insignia institucional -->
+        <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-azul-claro/15 border border-azul-claro/40 text-sky-300 text-xs font-semibold mb-5">
+          <i data-lucide="map-pin" class="w-4 h-4 text-orange-400"></i>
+          <span>Sistema de Navegación Campus Centla</span>
+        </div>
+
+        <!-- Título -->
+        <h1 class="text-4xl sm:text-5xl xl:text-6xl font-black tracking-tight text-white mb-4 leading-tight">
+          MAPA Estudiantil <br>
+          <span class="bg-gradient-to-r from-white via-sky-200 to-azul-claro bg-clip-text text-transparent">TecNM Centla</span>
+        </h1>
+
+        <p class="text-slate-200/90 text-base md:text-lg mb-8 max-w-xl font-normal leading-relaxed">
+          Encuentra la ruta más corta y rápida entre laboratorios, edificios y áreas del campus.
+        </p>
+
+        <!-- Botón para ir al mapa principal -->
+        <a href="#mapa" id="btnIniciar" class="group relative inline-flex items-center justify-center gap-3 px-8 py-4 bg-azul-claro hover:bg-azul border border-sky-300/40 text-white font-bold text-lg rounded-2xl shadow-lg shadow-azul-claro/30 transition-all duration-200">
+          <span>Iniciar Navegación</span>
+          <i data-lucide="arrow-right" class="w-5 h-5 group-hover:translate-x-1 transition-transform"></i>
+        </a>
+      </div>
+
+      <!-- Columna derecha: mascota -->
+      <div class="lg:col-span-5 flex justify-center lg:justify-end">
+        <div class="relative">
+          <div class="absolute -inset-4 bg-gradient-to-tr from-azul-claro/30 via-sky-400/15 to-orange-500/20 blur-2xl rounded-full"></div>
+          <img data-imagen="mascota1" decoding="async" alt="Mascota del ITSCe" class="relative w-64 sm:w-72 lg:w-96 h-auto drop-shadow-2xl">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== PANTALLA 2: MAPA ========== -->
+  <div id="pantallaMapa" hidden class="bg-gris-fondo flex flex-col">
+    <!-- Header -->
+    <header class="bg-black/85 backdrop-blur-md border-b border-gris/50 sticky top-0 z-30 px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <img data-imagen="mascota1" decoding="async" alt="Mascota ITSCe" class="w-10 h-10 object-contain">
+        <div>
+          <h1 class="text-lg font-bold leading-none text-white">MAPA TecNM Centla</h1>
+          <p class="text-xs text-gris-claro">Rutas en plano de conjunto general</p>
+        </div>
+      </div>
+      <!-- Regresar a la pantalla de bienvenida -->
+      <div class="flex items-center gap-2">
+        <a href="#inicio" class="flex items-center gap-1.5 px-3 py-1.5 bg-gris-oscuro/50 hover:bg-gris-oscuro text-gris-claro hover:text-white rounded-lg text-xs font-medium transition-colors">
+          <i data-lucide="home" class="w-3.5 h-3.5"></i>
+          <span>Inicio</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- Contenido Principal -->
+    <main class="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
+      <!-- Panel Lateral de Controles -->
+      <aside class="w-full lg:w-96 bg-gris-fondo border-r border-gris/40 p-4 flex flex-col gap-4 overflow-y-auto z-20 shadow-xl">
+        <div class="bg-gris-fondo/80 border border-gris/80 rounded-xl p-4 flex flex-col gap-3 shadow-inner">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-azul-claro flex items-center gap-2">
+            <i data-lucide="map-pin" class="w-4 h-4"></i> Planificar Trayecto
+          </h2>
+
+          <div class="flex flex-col gap-1">
+            <label for="startNode" class="text-xs font-medium text-gris-claro flex items-center gap-1">
+              <span class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span> Punto de Origen:
+            </label>
+            <select id="startNode" class="w-full bg-gris-oscuro border border-gris rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-azul-claro">
+              <option value="">-- Selecciona origen --</option>
+            </select>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <label for="endNode" class="text-xs font-medium text-gris-claro flex items-center gap-1">
+              <span class="w-2 h-2 rounded-full bg-rose-500 inline-block"></span> Punto de Destino:
+            </label>
+            <select id="endNode" class="w-full bg-gris-oscuro border border-gris rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-azul-claro">
+              <option value="">-- Selecciona destino --</option>
+            </select>
+          </div>
+
+          <div class="flex flex-col gap-1.5 mt-1">
+            <label class="text-xs text-gris-claro flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" id="chkLarga" checked class="accent-azul-claro"> Comparar con la ruta más larga
+            </label>
+            <label class="text-xs text-gris-claro flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" id="chkNombres" class="accent-azul-claro"> Ver todos los nombres en el mapa
+            </label>
+          </div>
+
+          <div class="flex gap-2 mt-1">
+            <button id="calcRouteBtn" class="flex-1 bg-azul hover:bg-azul-claro border border-azul-claro/50 text-white font-semibold py-2 px-4 rounded-lg text-sm flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer">
+              <i data-lucide="route" class="w-4 h-4"></i> Trazar Ruta
+            </button>
+            <button id="resetBtn" class="bg-gris-oscuro hover:bg-gris text-white font-medium py-2 px-3 rounded-lg text-sm flex items-center justify-center transition-colors cursor-pointer">
+              <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Tarjeta de ayuda: se oculta cuando aparece el resumen de la ruta -->
+        <div id="tarjetaAyuda" class="flex items-center gap-3 bg-gris-fondo border border-gris/40 rounded-xl p-3">
+          <img data-imagen="mascota2" decoding="async" alt="Mascota del ITSCe saludando" class="h-24 w-auto shrink-0">
+          <p class="text-xs text-gris-claro leading-snug">
+            Elige tu <b class="text-white">origen</b> y tu <b class="text-white">destino</b>, o haz clic en los puntos del mapa. ¡Yo te guío!
+          </p>
+        </div>
+
+        <div id="summaryPanel" class="hidden bg-gris-fondo/80 border border-gris/80 rounded-xl p-4 flex-col gap-3">
+          <div class="flex items-center justify-between border-b border-gris/60 pb-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-azul-claro flex items-center gap-1.5">
+              <i data-lucide="check-circle-2" class="w-4 h-4"></i> Ruta Óptima
+            </span>
+            <span id="badgeDist" class="text-xs font-mono bg-azul-claro/20 text-azul-claro border border-azul-claro/30 px-2 py-0.5 rounded-full">-- m</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 text-center py-1">
+            <div class="bg-gris-oscuro/80 p-2 rounded-lg border border-gris/40">
+              <span class="text-[10px] text-gris-claro block">Distancia total</span>
+              <span id="txtDistance" class="text-lg font-bold text-white">0 m</span>
+            </div>
+            <div class="bg-gris-oscuro/80 p-2 rounded-lg border border-gris/40">
+              <span class="text-[10px] text-gris-claro block">Tiempo aprox.</span>
+              <span id="txtTime" class="text-lg font-bold text-azul-claro">0 min</span>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <span class="text-xs font-semibold text-gris-claro">Guía del recorrido:</span>
+            <ul id="instructionsList" class="text-xs text-gris-claro space-y-2 max-h-48 overflow-y-auto pr-1"></ul>
+          </div>
+        </div>
+
+        <!-- Editor del mapa (oculto para que no se vea ni rompa script.js) -->
+        <details hidden class="bg-gris-fondo/80 border border-gris/80 rounded-xl p-4">
+          <summary class="text-xs font-bold uppercase tracking-wider text-gris-claro cursor-pointer flex items-center gap-2">
+            <i data-lucide="pencil-ruler" class="w-4 h-4"></i> Editor del mapa
+          </summary>
+          <div class="mt-3 flex flex-col gap-3">
+            <div class="grid grid-cols-2 gap-2">
+              <button data-modo="ver" class="ring-gris-claro bg-gris-oscuro hover:bg-gris text-white text-xs font-medium py-2 rounded-lg cursor-pointer transition-colors">Ver</button>
+              <button data-modo="traza" class="ring-gris-claro bg-gris-oscuro hover:bg-gris text-white text-xs font-medium py-2 rounded-lg cursor-pointer transition-colors">Trazar camino</button>
+              <button data-modo="nodo" class="ring-gris-claro bg-gris-oscuro hover:bg-gris text-white text-xs font-medium py-2 rounded-lg cursor-pointer transition-colors">+ Punto</button>
+              <button data-modo="union" class="ring-gris-claro bg-gris-oscuro hover:bg-gris text-white text-xs font-medium py-2 rounded-lg cursor-pointer transition-colors">Unir puntos</button>
+              <button data-modo="mover" class="ring-gris-claro bg-gris-oscuro hover:bg-gris text-white text-xs font-medium py-2 rounded-lg cursor-pointer transition-colors">Mover punto</button>
+              <button data-modo="dividir" class="ring-gris-claro bg-gris-oscuro hover:bg-gris text-white text-xs font-medium py-2 rounded-lg cursor-pointer transition-colors">Dividir camino</button>
+              <button data-modo="borrar" class="ring-gris-claro bg-gris-oscuro hover:bg-gris text-white text-xs font-medium py-2 rounded-lg cursor-pointer transition-colors">Borrar punto</button>
+              <button id="btnDeshacer" title="Ctrl + Z" class="ring-gris-claro bg-gris-oscuro hover:bg-gris text-white text-xs font-medium py-2 rounded-lg cursor-pointer transition-colors">Deshacer</button>
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <label class="text-xs text-gris-claro flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" id="chkCaminos" class="accent-azul-claro"> Ver caminos y cruces fuera del editor
+              </label>
+              <label class="text-xs text-gris-claro flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" id="chkCuadricula" class="accent-azul-claro"> Mostrar cuadrícula UTM
+              </label>
+            </div>
+            <p id="editHelp" class="text-[11px] text-gris-claro leading-snug"></p>
+            <label class="text-xs text-gris-claro flex flex-col gap-1">Metros por píxel
+              <input type="number" id="escalaInput" value="0.58" step="0.01" min="0.01" class="bg-gris-oscuro border border-gris rounded-lg px-3 py-1.5 text-sm text-white focus:outline-none focus:border-azul-claro">
+            </label>
+            <label class="text-xs text-gris-claro flex flex-col gap-1">Datos del mapa (JSON): cópialos y pégalos en <code>script.js</code> para guardarlos
+              <textarea id="jsonBox" rows="5" class="bg-gris-oscuro border border-gris rounded-lg px-2 py-1.5 text-[11px] font-mono text-white focus:outline-none focus:border-azul-claro"></textarea>
+            </label>
+            <div class="grid grid-cols-3 gap-2">
+              <button id="btnCopiar" class="ring-gris-claro bg-gris-oscuro hover:bg-gris text-white text-xs font-medium py-2 rounded-lg cursor-pointer transition-colors">Copiar</button>
+              <button id="btnCargar" class="ring-gris-claro bg-gris-oscuro hover:bg-gris text-white text-xs font-medium py-2 rounded-lg cursor-pointer transition-colors">Cargar</button>
+              <button id="btnVaciar" class="ring-gris-claro bg-gris-oscuro hover:bg-gris text-white text-xs font-medium py-2 rounded-lg cursor-pointer transition-colors">Vaciar</button>
+            </div>
+          </div>
+        </details>
+      </aside>
+
+      <!-- Área Visual del Mapa (Canvas) -->
+      <section class="flex-1 relative bg-black flex items-center justify-center overflow-hidden p-2">
+        <canvas id="mapCanvas" class="max-w-full max-h-full rounded-xl shadow-2xl border border-gris-oscuro cursor-crosshair"></canvas>
+        <!-- Zoom -->
+        <div class="absolute top-4 right-4 z-20 flex flex-col gap-1.5">
+          <button id="btnZoomMas" title="Acercar" aria-label="Acercar" class="w-9 h-9 flex items-center justify-center bg-black/80 hover:bg-azul border border-gris/60 rounded-lg text-white cursor-pointer transition-colors"><i data-lucide="plus" class="w-4 h-4"></i></button>
+          <button id="btnZoomMenos" title="Alejar" aria-label="Alejar" class="w-9 h-9 flex items-center justify-center bg-black/80 hover:bg-azul border border-gris/60 rounded-lg text-white cursor-pointer transition-colors"><i data-lucide="minus" class="w-4 h-4"></i></button>
+          <button id="btnZoomTodo" title="Ver plano completo" aria-label="Ver plano completo" class="w-9 h-9 flex items-center justify-center bg-black/80 hover:bg-azul border border-gris/60 rounded-lg text-white cursor-pointer transition-colors"><i data-lucide="maximize" class="w-4 h-4"></i></button>
+        </div>
+        <!-- Coordenadas bajo el cursor -->
+        <div id="coordBox" class="absolute bottom-4 left-4 z-20 hidden bg-black/85 border border-gris/60 rounded-lg px-3 py-1.5 text-[11px] font-mono text-gris-claro pointer-events-none"></div>
+        <div id="mapTooltip" class="absolute hidden bg-gris-fondo/95 text-white border border-gris px-3 py-1.5 rounded-lg text-xs shadow-2xl pointer-events-none z-30 transform -translate-x-1/2 -translate-y-full mb-2">
+          <p id="tooltipTitle" class="font-bold text-azul-claro"></p>
+          <p id="tooltipSub" class="text-[10px] text-gris-claro"></p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="imagenes.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>

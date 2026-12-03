@@ -1,0 +1,89 @@
+/* Tailwind v4 compilado (plugin @tailwindcss/vite). Paleta institucional ITSCe. */
+@import "tailwindcss";
+
+@theme {
+  --color-azul: #002F6C;
+  --color-azul-claro: #2F6DB5;
+  --color-gris: #63666A;
+  --color-gris-claro: #B4B6B8;
+  --color-gris-oscuro: #26282A;
+  --color-gris-fondo: #121314;
+}
+
+:root {
+  --azul: #002F6C;
+  --azul-claro: #2F6DB5;
+  --gris: #63666A;
+  --negro: #000000;
+}
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+  background: var(--negro);
+}
+
+/* Permitir scroll táctil vertical únicamente en paneles desplazables */
+#pantallaInicio,
+#plannerPanel,
+#drawerBody,
+#adminPanel,
+#searchResultsPanel {
+  touch-action: pan-y;
+}
+
+/* Barras de desplazamiento */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #121314; }
+::-webkit-scrollbar-thumb { background: var(--gris); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--azul-claro); }
+
+/* El mapa */
+#mapCanvas {
+  touch-action: none;               /* gestos gestionados por PointerEvents (pan / pinch-to-zoom) */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  background-color: var(--negro);
+}
+
+/* Cambio entre pantallas (sin transform para no alterar bloques containing de position: fixed en móvil) */
+[hidden] { display: none !important; }
+#pantallaInicio:not([hidden]), #pantallaMapa:not([hidden]) { animation: aparecer .25s ease both; }
+@keyframes aparecer { from { opacity: 0; } to { opacity: 1; } }
+
+/* Fondo de bienvenida: cuadrícula gris tipo plano + brillo azul */
+.fondo-mapa {
+  background-color: #040914;
+  background-image:
+    radial-gradient(ellipse at 72% 48%, rgba(47, 109, 181, 0.34), transparent 55%),
+    radial-gradient(ellipse at 18% 82%, rgba(249, 115, 22, 0.16), transparent 50%),
+    radial-gradient(ellipse at 25% 22%, rgba(0, 47, 108, 0.75), transparent 60%),
+    linear-gradient(rgba(180, 182, 184, 0.12) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(180, 182, 184, 0.12) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+}
+.ruta-deco { animation: marcha 2.5s linear infinite; }
+@keyframes marcha { to { stroke-dashoffset: -44; } }
+@media (prefers-reduced-motion: reduce) { .ruta-deco, #pantallaInicio, #pantallaMapa { animation: none !important; } }
+
+/* Utilidad para filas horizontales de chips sin scrollbar intrusivo */
+.no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* Pantalla del mapa móvil-first: llena el contenedor raíz #app (fixed inset-0) */
+#pantallaMapa { width: 100%; height: 100%; overflow: hidden; }
+#pantallaMapa main > section { min-height: 0; }
+
+/* Ocultar barras inferiores flotantes en móvil mientras el buscador está activo */
+@media (max-width: 1023px) {
+  #pantallaMapa.search-focus-mobile #mobileRouteBar,
+  #pantallaMapa.search-focus-mobile #gpsControlsWrap {
+    display: none !important;
+  }
+}

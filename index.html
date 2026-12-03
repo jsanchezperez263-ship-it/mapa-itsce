@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="Mapa interactivo estudiantil del Instituto Tecnológico Superior de Centla (TecNM): localiza edificios, oficinas, trámites y rutas óptimas en el campus.">
+  <meta name="theme-color" content="#002F6C">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Mapa ITSCe">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/iconos/favicon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="/iconos/apple-touch-icon.png">
+  <title>MAPA Estudiantil - TecNM Centla</title>
+</head>
+<body class="bg-black text-white font-sans">
+  <div id="app" class="fixed inset-0 flex flex-col overflow-hidden">
+
+  <!-- ========== PANTALLA 1: BIENVENIDA ========== -->
+  <div id="pantallaInicio" class="fondo-mapa relative flex-1 h-full overflow-y-auto flex items-center justify-center px-6 py-12">
+    <!-- Decoración: ruta animada entre dos puntos, como en el mapa -->
+    <svg class="absolute inset-0 w-full h-full pointer-events-none opacity-55" viewBox="0 0 1000 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <path class="ruta-deco" d="M80 520 C 250 380, 330 560, 500 430 S 780 250, 930 90" fill="none" stroke="#f97316" stroke-width="3" stroke-linecap="round" stroke-dasharray="10 12"/>
+      <circle cx="80" cy="520" r="9" fill="#34d399"/>
+      <circle cx="930" cy="90" r="9" fill="#f43f5e"/>
+    </svg>
+
+    <div class="relative z-10 w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 items-center gap-10">
+      <!-- Columna izquierda: texto y acción -->
+      <div class="lg:col-span-7 flex flex-col items-center lg:items-start text-center lg:text-left">
+        <!-- Insignia institucional -->
+        <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-azul-claro/15 border border-azul-claro/40 text-sky-300 text-xs font-semibold mb-5">
+          <i data-lucide="map-pin" class="w-4 h-4 text-orange-400"></i>
+          <span>Sistema de Navegación Campus Centla</span>
+        </div>
+
+        <!-- Título -->
+        <h1 class="text-4xl sm:text-5xl xl:text-6xl font-black tracking-tight text-white mb-4 leading-tight">
+          MAPA Estudiantil <br>
+          <span class="bg-gradient-to-r from-white via-sky-200 to-azul-claro bg-clip-text text-transparent">TecNM Centla</span>
+        </h1>
+
+        <p class="text-slate-200/90 text-base md:text-lg mb-8 max-w-xl font-normal leading-relaxed">
+          Busca trámites, oficinas o edificios y encuentra la ruta más corta por el campus.
+        </p>
+
+        <!-- Botón para ir al mapa principal -->
+        <a href="#mapa" id="btnIniciar" class="group relative inline-flex items-center justify-center gap-3 px-8 py-4 bg-azul-claro hover:bg-azul border border-sky-300/40 text-white font-bold text-lg rounded-2xl shadow-lg shadow-azul-claro/30 transition-all duration-200">
+          <span>Iniciar Navegación</span>
+          <i data-lucide="arrow-right" class="w-5 h-5 group-hover:translate-x-1 transition-transform"></i>
+        </a>
+      </div>
+
+      <!-- Columna derecha: mascota -->
+      <div class="lg:col-span-5 flex justify-center lg:justify-end">
+        <div class="relative">
+          <div class="absolute -inset-4 bg-gradient-to-tr from-azul-claro/30 via-sky-400/15 to-orange-500/20 blur-2xl rounded-full"></div>
+          <img src="/imagenes/mascota1.webp" width="640" height="482" decoding="async" alt="Mascota del ITSCe" class="relative w-64 sm:w-72 lg:w-96 h-auto drop-shadow-2xl">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== PANTALLA 2: MAPA (MÓVIL-FIRST FIXED VIEWPORT) ========== -->
+  <div id="pantallaMapa" hidden class="flex-1 h-full bg-gris-fondo flex flex-col overflow-hidden">
+    <!-- Header compacto -->
+    <header class="bg-black/90 backdrop-blur-md border-b border-gris/50 shrink-0 z-30 px-3 lg:px-4 py-2 lg:py-2.5 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <img src="/imagenes/mascota1.webp" width="640" height="482" decoding="async" alt="Mascota ITSCe" class="w-8 h-8 lg:w-9 lg:h-9 object-contain shrink-0">
+        <div class="min-w-0">
+          <h1 class="text-sm lg:text-base font-bold leading-none text-white whitespace-nowrap">
+            <span class="sm:hidden">ITSCe</span>
+            <span class="hidden sm:inline">MAPA TecNM Centla</span>
+          </h1>
+          <p class="hidden sm:block text-[11px] text-gris-claro truncate mt-0.5">Guía de edificios, oficinas y trámites</p>
+        </div>
+      </div>
+
+      <!-- Controles de cabecera -->
+      <div class="flex items-center gap-1.5 lg:gap-2 shrink-0">
+        <span id="dataSourceBadge" class="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-gris-oscuro/80 border border-gris/50 text-[10px] lg:text-[11px] font-medium text-gris-claro" title="Origen de datos del campus">
+          <span id="dataSourceDot" class="w-1.5 h-1.5 rounded-full bg-gris-claro"></span>
+          <span id="dataSourceText">Modo base</span>
+        </span>
+        <button type="button" id="btnTogglePlanner" aria-expanded="false" aria-controls="plannerPanel" class="lg:hidden flex items-center gap-1.5 px-2.5 py-1.5 bg-azul/80 hover:bg-azul border border-azul-claro/50 text-white rounded-lg text-xs font-semibold cursor-pointer transition-colors">
+          <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>
+          <span>Rutas</span>
+        </button>
+        <a href="#admin" id="btnOpenAdmin" class="flex items-center gap-1.5 px-2.5 py-1.5 bg-gris-oscuro/60 hover:bg-gris-oscuro text-gris-claro hover:text-white rounded-lg text-xs font-medium transition-colors" title="Administración">
+          <i data-lucide="shield" class="w-3.5 h-3.5"></i>
+          <span class="hidden md:inline">Admin</span>
+        </a>
+        <a href="#inicio" class="flex items-center gap-1.5 px-2.5 py-1.5 bg-gris-oscuro/60 hover:bg-gris-oscuro text-gris-claro hover:text-white rounded-lg text-xs font-medium transition-colors" title="Inicio">
+          <i data-lucide="home" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Inicio</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- Contenido Principal -->
+    <main class="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
+      <!-- Backdrop móvil para el panel de rutas -->
+      <div id="plannerBackdrop" class="hidden lg:hidden fixed inset-0 bg-black/55 z-30"></div>
+
+      <!-- Panel Lateral de Rutas (Desktop fijo / Móvil bottom-sheet colapsable) -->
+      <aside id="plannerPanel" class="fixed inset-x-0 bottom-0 z-40 max-h-[75svh] rounded-t-2xl border-t border-gris/60 translate-y-full opacity-0 pointer-events-none lg:static lg:z-20 lg:max-h-none lg:rounded-none lg:border-t-0 lg:border-r lg:border-gris/40 lg:translate-y-0 lg:opacity-100 lg:pointer-events-auto w-full lg:w-96 bg-gris-fondo p-4 flex flex-col gap-3.5 overflow-y-auto shadow-2xl lg:shadow-xl transition-all duration-200">
+        <!-- Encabezado móvil del sheet de rutas -->
+        <div class="flex lg:hidden items-center justify-between pb-1">
+          <div class="w-10 h-1 rounded-full bg-gris/70 mx-auto absolute left-1/2 -translate-x-1/2 top-2"></div>
+          <span class="text-xs font-bold uppercase tracking-wider text-azul-claro flex items-center gap-1.5">
+            <i data-lucide="route" class="w-4 h-4"></i> Planificador de Rutas
+          </span>
+          <button type="button" id="btnClosePlanner" aria-label="Cerrar panel de rutas" class="p-1 rounded-lg bg-gris-oscuro text-gris-claro hover:text-white cursor-pointer">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <div class="bg-gris-fondo/80 border border-gris/80 rounded-xl p-3.5 flex flex-col gap-3 shadow-inner">
+          <h2 class="hidden lg:flex text-xs font-bold uppercase tracking-wider text-azul-claro items-center gap-2">
+            <i data-lucide="map-pin" class="w-4 h-4"></i> Planificar Trayecto
+          </h2>
+
+          <div class="flex flex-col gap-1">
+            <label for="startNode" class="text-xs font-medium text-gris-claro flex items-center gap-1">
+              <span class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span> Punto de Origen:
+            </label>
+            <select id="startNode" class="w-full bg-gris-oscuro border border-gris rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-azul-claro">
+              <option value="">-- Selecciona origen --</option>
+            </select>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <label for="endNode" class="text-xs font-medium text-gris-claro flex items-center gap-1">
+              <span class="w-2 h-2 rounded-full bg-rose-500 inline-block"></span> Punto de Destino:
+            </label>
+            <select id="endNode" class="w-full bg-gris-oscuro border border-gris rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-azul-claro">
+              <option value="">-- Selecciona destino --</option>
+            </select>
+          </div>
+
+          <div class="flex flex-col gap-1.5 mt-0.5">
+            <label class="text-xs text-gris-claro flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" id="chkAlternativas" checked class="accent-azul-claro"> Mostrar rutas alternativas (hasta 2)
+            </label>
+            <label class="text-xs text-gris-claro flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" id="chkNombres" class="accent-azul-claro"> Ver todos los nombres en el mapa
+            </label>
+          </div>
+
+          <div class="flex gap-2 mt-0.5">
+            <button type="button" id="calcRouteBtn" class="flex-1 bg-azul hover:bg-azul-claro border border-azul-claro/50 text-white font-semibold py-2 px-4 rounded-lg text-sm flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer">
+              <i data-lucide="route" class="w-4 h-4"></i> Trazar Ruta
+            </button>
+            <button type="button" id="resetBtn" title="Reiniciar" aria-label="Reiniciar" class="bg-gris-oscuro hover:bg-gris text-white font-medium py-2 px-3 rounded-lg text-sm flex items-center justify-center transition-colors cursor-pointer">
+              <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Tarjeta de ayuda: se oculta cuando aparece el resumen de la ruta -->
+        <div id="tarjetaAyuda" class="flex items-center gap-3 bg-gris-fondo border border-gris/40 rounded-xl p-3">
+          <img src="/imagenes/mascota2.webp" width="320" height="363" decoding="async" alt="Mascota del ITSCe saludando" class="h-20 w-auto shrink-0">
+          <p class="text-xs text-gris-claro leading-snug">
+            Busca un <b class="text-white">trámite u oficina</b> arriba o toca cualquier edificio en el plano para ver su ficha y trazar tu ruta.
+          </p>
+        </div>
+
+        <!-- Resumen de ruta activa -->
+        <div id="summaryPanel" class="hidden bg-gris-fondo/80 border border-gris/80 rounded-xl p-3.5 flex-col gap-3">
+          <div class="flex items-center justify-between border-b border-gris/60 pb-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-azul-claro flex items-center gap-1.5">
+              <i data-lucide="check-circle-2" class="w-4 h-4"></i> Ruta Activa
+            </span>
+            <span id="badgeDist" class="text-xs font-mono bg-azul-claro/20 text-azul-claro border border-azul-claro/30 px-2 py-0.5 rounded-full">-- m</span>
+          </div>
+
+          <!-- Selector de rutas alternativas K=3 -->
+          <div id="routeSelectorBar" class="hidden flex-wrap gap-1.5"></div>
+
+          <div class="grid grid-cols-2 gap-2 text-center py-0.5">
+            <div class="bg-gris-oscuro/80 p-2 rounded-lg border border-gris/40">
+              <span class="text-[10px] text-gris-claro block">Distancia total</span>
+              <span id="txtDistance" class="text-base font-bold text-white">0 m</span>
+            </div>
+            <div class="bg-gris-oscuro/80 p-2 rounded-lg border border-gris/40">
+              <span class="text-[10px] text-gris-claro block">Tiempo aprox.</span>
+              <span id="txtTime" class="text-base font-bold text-azul-claro">0 min</span>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <span class="text-xs font-semibold text-gris-claro">Guía del recorrido:</span>
+            <ul id="instructionsList" class="text-xs text-gris-claro space-y-2 max-h-48 overflow-y-auto pr-1"></ul>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Área Visual del Mapa (Canvas a pantalla completa en móvil) -->
+      <section class="flex-1 relative bg-black overflow-hidden">
+        <div class="absolute inset-0 lg:inset-2 lg:rounded-xl overflow-hidden lg:shadow-2xl lg:border lg:border-gris-oscuro">
+          <canvas id="mapCanvas" class="block w-full h-full cursor-crosshair" role="img" aria-label="Plano interactivo del campus ITSCe"></canvas>
+        </div>
+
+        <!-- Buscador Flotante + Accesos Rápidos -->
+        <div id="searchContainer" class="absolute top-3 left-3 right-14 lg:top-4 lg:left-4 lg:right-auto lg:w-[25rem] z-20 flex flex-col gap-2">
+          <div class="relative flex items-center bg-gris-fondo/95 backdrop-blur-md border border-gris/70 focus-within:border-azul-claro rounded-xl shadow-2xl">
+            <i data-lucide="search" class="w-4 h-4 text-gris-claro ml-3 shrink-0 pointer-events-none"></i>
+            <input
+              id="searchInput"
+              type="search"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Buscar trámite, oficina o edificio…"
+              aria-label="Buscar trámite, oficina o edificio"
+              aria-autocomplete="list"
+              aria-controls="searchResultsList"
+              class="w-full bg-transparent px-2.5 py-2.5 text-xs sm:text-sm text-white placeholder:text-gris-claro focus:outline-none"
+            >
+            <button type="button" id="btnClearSearch" aria-label="Limpiar búsqueda" class="hidden p-2 mr-1 text-gris-claro hover:text-white cursor-pointer">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>
+
+          <!-- Lista desplegable de resultados -->
+          <div id="searchResultsPanel" class="hidden bg-gris-fondo/98 backdrop-blur-md border border-gris/70 rounded-xl shadow-2xl overflow-hidden max-h-[50svh] overflow-y-auto">
+            <ul id="searchResultsList" role="listbox" class="divide-y divide-gris/30"></ul>
+            <p id="searchEmptyState" class="hidden px-3.5 py-4 text-xs text-gris-claro text-center">
+              Sin resultados. Prueba con "Kardex", "Caja", "CEDES" o "Biblioteca".
+            </p>
+          </div>
+
+          <!-- Chips de accesos rápidos -->
+          <div id="quickChipsRow" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" aria-label="Accesos rápidos"></div>
+        </div>
+
+        <!-- Controles de Zoom -->
+        <div class="absolute top-3 right-3 lg:top-4 lg:right-4 z-20 flex flex-col gap-1.5">
+          <button type="button" id="btnZoomMas" title="Acercar" aria-label="Acercar" class="w-9 h-9 flex items-center justify-center bg-black/85 hover:bg-azul border border-gris/60 rounded-lg text-white cursor-pointer transition-colors shadow-lg"><i data-lucide="plus" class="w-4 h-4"></i></button>
+          <button type="button" id="btnZoomMenos" title="Alejar" aria-label="Alejar" class="w-9 h-9 flex items-center justify-center bg-black/85 hover:bg-azul border border-gris/60 rounded-lg text-white cursor-pointer transition-colors shadow-lg"><i data-lucide="minus" class="w-4 h-4"></i></button>
+          <button type="button" id="btnZoomTodo" title="Ver plano completo" aria-label="Ver plano completo" class="w-9 h-9 flex items-center justify-center bg-black/85 hover:bg-azul border border-gris/60 rounded-lg text-white cursor-pointer transition-colors shadow-lg"><i data-lucide="maximize" class="w-4 h-4"></i></button>
+        </div>
+
+        <!-- Barra compacta de ruta activa en móvil (< 1024px) -->
+        <div id="mobileRouteBar" class="hidden lg:hidden absolute bottom-16 left-3 right-3 z-20 flex-col gap-2 bg-gris-fondo/95 backdrop-blur-md border border-azul-claro/60 rounded-xl px-3 py-2.5 shadow-2xl">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-2 h-2 rounded-full bg-[#69f916] shrink-0"></span>
+              <span id="mobileRouteDist" class="text-sm font-bold text-white">0 m</span>
+              <span class="text-gris-claro text-xs">·</span>
+              <span id="mobileRouteTime" class="text-sm font-semibold text-azul-claro">0 min</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" id="btnMobileSteps" class="px-2.5 py-1 rounded-lg bg-azul hover:bg-azul-claro text-white text-[11px] font-semibold cursor-pointer">Ver pasos</button>
+              <button type="button" id="btnMobileClearRoute" aria-label="Cerrar ruta" class="p-1 rounded-lg bg-gris-oscuro text-gris-claro hover:text-white cursor-pointer"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+            </div>
+          </div>
+          <div id="mobileRouteChoices" class="hidden gap-1.5 overflow-x-auto no-scrollbar"></div>
+        </div>
+
+        <!-- Geolocalización GPS ("Mi ubicación") -->
+        <div id="gpsControlsWrap" class="absolute bottom-3 right-3 lg:bottom-4 lg:right-4 z-20 flex flex-col items-end gap-1.5 max-w-[calc(100%-1.5rem)]">
+          <div id="gpsStatusBanner" class="hidden items-center gap-2 bg-gris-fondo/95 backdrop-blur-md border border-gris/70 rounded-xl px-3 py-1.5 text-xs text-gris-claro shadow-xl">
+            <span id="gpsStatusText" class="leading-tight"></span>
+            <button type="button" id="btnSimularGps" class="hidden px-2 py-0.5 rounded-md bg-azul-claro/20 hover:bg-azul-claro/40 text-sky-300 border border-azul-claro/40 text-[11px] font-semibold cursor-pointer transition-colors">Simular</button>
+            <button type="button" id="btnDetenerGps" title="Detener ubicación" aria-label="Detener ubicación" class="hidden p-0.5 rounded text-gris-claro hover:text-white cursor-pointer transition-colors"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+          </div>
+          <button type="button" id="btnMiUbicacion" title="Mi ubicación" aria-label="Mi ubicación" class="flex items-center gap-2 px-3.5 py-2.5 bg-black/85 hover:bg-azul border border-gris/60 rounded-xl text-xs font-semibold text-white shadow-xl cursor-pointer transition-colors">
+            <i data-lucide="locate-fixed" class="w-4 h-4 text-azul-claro"></i>
+            <span id="btnMiUbicacionLabel">Mi ubicación</span>
+          </button>
+        </div>
+
+        <!-- Coordenadas bajo el cursor (desktop) -->
+        <div id="coordBox" class="hidden lg:block absolute bottom-4 left-4 z-20 bg-black/85 border border-gris/60 rounded-lg px-3 py-1.5 text-[11px] font-mono text-gris-claro pointer-events-none empty:hidden"></div>
+        <div id="mapTooltip" class="absolute hidden bg-gris-fondo/95 text-white border border-gris px-3 py-1.5 rounded-lg text-xs shadow-2xl pointer-events-none z-30 transform -translate-x-1/2 -translate-y-full mb-2">
+          <p id="tooltipTitle" class="font-bold text-azul-claro"></p>
+          <p id="tooltipSub" class="text-[10px] text-gris-claro"></p>
+        </div>
+
+        <!-- Banner flotante de captura de coordenadas en el mapa (modo Admin) -->
+        <div id="adminPickBanner" class="hidden absolute top-3 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100%-2rem)] items-center gap-2.5 bg-azul/95 backdrop-blur-md border border-sky-300/60 rounded-xl px-3.5 py-2 text-xs font-semibold text-white shadow-2xl">
+          <i data-lucide="crosshair" class="w-4 h-4 text-sky-200 shrink-0"></i>
+          <span id="adminPickText" class="leading-tight">Toca un punto en el plano…</span>
+          <button type="button" id="btnCancelMapPick" class="px-2 py-1 rounded-lg bg-black/40 hover:bg-black/60 text-sky-100 text-[11px] font-semibold cursor-pointer shrink-0">Cancelar</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Drawer / Bottom Sheet de Ficha Técnica del Edificio (3 zonas flex: cabecera fija, cuerpo scrolleable, pie fijo) -->
+    <div id="buildingDrawerBackdrop" class="hidden lg:hidden fixed inset-0 z-40 bg-black/50"></div>
+    <section
+      id="buildingDrawer"
+      aria-hidden="true"
+      aria-labelledby="drawerTitle"
+      class="fixed inset-x-0 bottom-0 z-50 flex flex-col max-h-[75svh] rounded-t-2xl bg-slate-900 border-t border-slate-700 shadow-2xl translate-y-full opacity-0 pointer-events-none lg:inset-x-auto lg:top-16 lg:right-16 lg:bottom-4 lg:w-96 lg:max-h-none lg:rounded-2xl lg:border lg:translate-y-0 lg:translate-x-[120%] overflow-hidden transition-all duration-200"
+    >
+      <!-- ZONA 1: Cabecera fija -->
+      <div class="shrink-0 border-b border-slate-800 bg-slate-900 px-4 pt-2 pb-2.5">
+        <div class="lg:hidden flex justify-center pb-2">
+          <span class="w-10 h-1 rounded-full bg-slate-600"></span>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0 flex items-center gap-2 flex-wrap">
+            <h2 id="drawerTitle" class="text-base font-bold text-white leading-tight truncate">Edificio</h2>
+            <span id="drawerCode" class="hidden px-2 py-0.5 rounded bg-azul-claro/20 border border-azul-claro/40 text-sky-300 text-[10px] font-mono font-bold"></span>
+          </div>
+          <button type="button" id="btnCloseDrawer" aria-label="Cerrar ficha del edificio" class="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white cursor-pointer shrink-0 transition-colors">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- ZONA 2: Cuerpo desplazable -->
+      <div id="drawerBody" class="flex-1 overflow-y-auto overscroll-contain px-4 py-3 flex flex-col gap-3.5">
+        <!-- Imagen opcional -->
+        <div id="drawerImageWrap" class="hidden relative h-36 w-full shrink-0 rounded-xl bg-gris-oscuro overflow-hidden">
+          <img id="drawerImage" alt="" class="w-full h-full object-cover">
+        </div>
+
+        <p id="drawerDescription" class="text-xs text-slate-300 leading-relaxed"></p>
+
+        <!-- Metadatos del edificio -->
+        <div class="flex flex-col gap-1.5 text-xs">
+          <div id="drawerHorarioRow" class="hidden flex items-center gap-2 text-slate-200">
+            <i data-lucide="clock" class="w-3.5 h-3.5 text-azul-claro shrink-0"></i>
+            <span id="drawerHorario"></span>
+          </div>
+          <div id="drawerResponsableRow" class="hidden flex items-center gap-2 text-gris-claro">
+            <i data-lucide="user" class="w-3.5 h-3.5 text-gris-claro shrink-0"></i>
+            <span id="drawerResponsable"></span>
+          </div>
+        </div>
+
+        <!-- Etiquetas -->
+        <div id="drawerTags" class="hidden flex flex-wrap gap-1.5"></div>
+
+        <!-- Oficinas y trámites -->
+        <div class="flex flex-col gap-2">
+          <h3 class="text-[11px] font-bold uppercase tracking-wider text-azul-claro flex items-center gap-1.5">
+            <i data-lucide="building-2" class="w-3.5 h-3.5"></i> Oficinas y trámites en este edificio
+          </h3>
+          <div id="drawerOfficesList" class="flex flex-col gap-2"></div>
+          <p id="drawerOfficesEmpty" class="hidden text-xs text-gris-claro italic">
+            Área general del campus sin oficinas o ventanillas registradas.
+          </p>
+        </div>
+      </div>
+
+      <!-- ZONA 3: Pie fijo con botones de acción siempre accesibles -->
+      <div class="shrink-0 border-t border-slate-800 p-3 bg-slate-900 grid grid-cols-2 gap-2">
+        <button type="button" id="btnDrawerGoTo" class="bg-azul hover:bg-azul-claro border border-azul-claro/60 text-white font-semibold py-2.5 px-3 rounded-xl text-xs flex items-center justify-center gap-1.5 shadow cursor-pointer transition-colors">
+          <i data-lucide="navigation" class="w-3.5 h-3.5"></i>
+          <span>Cómo llegar aquí</span>
+        </button>
+        <button type="button" id="btnDrawerStartFrom" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-semibold py-2.5 px-3 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
+          <i data-lucide="map-pin" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span>Salir desde aquí</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Panel Administrativo Protegido (Supabase Auth) -->
+    <div id="adminPanelBackdrop" class="hidden fixed inset-0 bg-black/60 z-40"></div>
+    <aside
+      id="adminPanel"
+      aria-hidden="true"
+      aria-label="Panel Administrativo"
+      class="fixed inset-0 lg:left-auto lg:w-[29rem] z-50 bg-gris-fondo border-l border-gris/60 shadow-2xl flex flex-col translate-x-full opacity-0 pointer-events-none transition-all duration-200"
+    >
+      <!-- Cabecera Admin -->
+      <div class="px-4 py-3 border-b border-gris/50 bg-black/70 flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <i data-lucide="shield" class="w-4 h-4 text-azul-claro shrink-0"></i>
+          <h2 class="text-sm font-bold text-white truncate">Panel Administrativo ITSCe</h2>
+        </div>
+        <button type="button" id="btnCloseAdmin" aria-label="Cerrar panel administrativo" class="p-1.5 rounded-lg bg-gris-oscuro hover:bg-gris text-gris-claro hover:text-white cursor-pointer">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Aviso modo offline -->
+      <div id="adminOfflineNotice" class="hidden mx-4 mt-4 rounded-xl bg-amber-950/70 border border-amber-500/50 p-3 text-xs text-amber-200 leading-relaxed">
+        Supabase no está configurado en este entorno (modo offline). Configura <code class="font-mono text-amber-100">VITE_SUPABASE_URL</code> y <code class="font-mono text-amber-100">VITE_SUPABASE_ANON_KEY</code> para habilitar la administración en línea.
+      </div>
+
+      <!-- Vista de Inicio de Sesión -->
+      <div id="adminLoginView" class="p-4 flex-1 overflow-y-auto flex flex-col justify-center">
+        <form id="adminLoginForm" class="bg-gris-oscuro/60 border border-gris/60 rounded-2xl p-5 flex flex-col gap-3.5 max-w-sm mx-auto w-full">
+          <div>
+            <h3 class="text-base font-bold text-white">Acceso restringido</h3>
+            <p class="text-xs text-gris-claro mt-0.5">Inicia sesión con tu cuenta autorizada de Supabase Auth.</p>
+          </div>
+          <label class="flex flex-col gap-1 text-xs text-gris-claro">
+            Correo institucional
+            <input id="adminEmail" type="email" required autocomplete="username" placeholder="admin@centla.tecnm.mx" class="bg-black/70 border border-gris rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-azul-claro">
+          </label>
+          <label class="flex flex-col gap-1 text-xs text-gris-claro">
+            Contraseña
+            <input id="adminPassword" type="password" required autocomplete="current-password" placeholder="••••••••" class="bg-black/70 border border-gris rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-azul-claro">
+          </label>
+          <p id="adminLoginError" class="hidden text-xs text-rose-300 bg-rose-950/70 border border-rose-500/50 rounded-lg px-2.5 py-1.5"></p>
+          <button type="submit" id="btnAdminLogin" class="bg-azul hover:bg-azul-claro border border-azul-claro/60 text-white font-semibold py-2.5 px-4 rounded-xl text-sm cursor-pointer transition-colors">
+            Iniciar sesión
+          </button>
+        </form>
+      </div>
+
+      <!-- Vista Autenticada (3 Pestañas) -->
+      <div id="adminAuthView" class="hidden flex-1 flex flex-col overflow-hidden">
+        <!-- Barra de sesión y pestañas -->
+        <div class="px-4 pt-3 pb-2.5 border-b border-gris/40 flex flex-col gap-2.5 shrink-0">
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <span id="adminUserEmail" class="text-gris-claro truncate font-mono text-[11px]"></span>
+            <button type="button" id="btnAdminLogout" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gris-oscuro hover:bg-rose-950 text-gris-claro hover:text-rose-200 border border-gris/50 text-[11px] font-medium cursor-pointer transition-colors shrink-0">
+              <i data-lucide="log-out" class="w-3 h-3"></i> Salir
+            </button>
+          </div>
+          <div role="tablist" class="flex gap-1.5">
+            <button type="button" role="tab" id="adminTabOffices" aria-selected="true">Oficinas</button>
+            <button type="button" role="tab" id="adminTabBuildings" aria-selected="false">Edificios</button>
+            <button type="button" role="tab" id="adminTabGps" aria-selected="false">GPS</button>
+          </div>
+          <div id="adminFeedback" class="hidden"></div>
+        </div>
+
+        <!-- Contenido de Pestañas -->
+        <div class="p-4 flex-1 overflow-y-auto flex flex-col gap-4">
+          <!-- PESTAÑA 1: OFICINAS Y TRÁMITES -->
+          <div id="adminSectionOffices" class="flex flex-col gap-3">
+            <div class="flex items-center gap-2">
+              <input id="adminOfficeFilter" type="search" placeholder="Filtrar oficinas o trámites…" class="flex-1 bg-black/70 border border-gris rounded-lg px-3 py-1.5 text-xs text-white placeholder:text-gris-claro focus:outline-none focus:border-azul-claro">
+              <button type="button" id="btnAdminNewOffice" class="shrink-0 px-3 py-1.5 rounded-lg bg-azul hover:bg-azul-claro text-white text-xs font-semibold cursor-pointer">+ Nueva</button>
+            </div>
+
+            <!-- Formulario Crear / Editar Oficina -->
+            <div id="adminOfficeFormWrap" class="hidden rounded-xl bg-black/60 border border-azul-claro/60 p-3 flex flex-col gap-2.5">
+              <h3 id="adminOfficeFormTitle" class="text-xs font-bold text-sky-300">Nueva oficina</h3>
+              <form id="adminOfficeForm" class="flex flex-col gap-2.5">
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Nombre de la oficina
+                  <input id="adminOfficeName" type="text" required class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                </label>
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Edificio asignado
+                  <select id="adminOfficeNode" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                    <option value="">-- Sin asignar --</option>
+                  </select>
+                </label>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Piso / ubicación interna
+                    <input id="adminOfficeFloor" type="text" placeholder="Planta Baja, Ala Norte" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                  </label>
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Horario
+                    <input id="adminOfficeHorario" type="text" placeholder="Lun–Vie 08:00–16:00" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                  </label>
+                </div>
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Trámites (separados por coma)
+                  <textarea id="adminOfficeTramites" rows="2" placeholder="Constancia de estudios, Kardex, Inscripción" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white"></textarea>
+                </label>
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Palabras clave (separadas por coma)
+                  <input id="adminOfficeKeywords" type="text" placeholder="escolares, boleta, titulo" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                </label>
+                <label class="flex items-center gap-2 text-xs text-gris-claro cursor-pointer">
+                  <input id="adminOfficeActive" type="checkbox" checked class="accent-azul-claro"> Oficina activa (visible en buscador)
+                </label>
+                <div class="flex gap-2">
+                  <button type="submit" class="flex-1 bg-azul hover:bg-azul-claro text-white font-semibold py-1.5 rounded-lg text-xs cursor-pointer">Guardar oficina</button>
+                  <button type="button" id="btnAdminCancelOffice" class="px-3 bg-gris-oscuro hover:bg-gris text-white py-1.5 rounded-lg text-xs cursor-pointer">Cancelar</button>
+                </div>
+              </form>
+            </div>
+
+            <div id="adminOfficesList" class="flex flex-col gap-2"></div>
+          </div>
+
+          <!-- PESTAÑA 2: EDIFICIOS Y NODOS -->
+          <div id="adminSectionBuildings" class="hidden flex flex-col gap-3">
+            <label class="flex flex-col gap-1 text-xs text-gris-claro">
+              Seleccionar edificio o nodo del grafo
+              <select id="adminNodeSelect" class="bg-gris-oscuro border border-gris rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-azul-claro"></select>
+            </label>
+
+            <form id="adminBuildingForm" class="flex flex-col gap-3">
+              <div class="grid grid-cols-3 gap-2">
+                <label class="col-span-2 flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Nombre
+                  <input id="adminNodeName" type="text" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                </label>
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Código
+                  <input id="adminNodeCode" type="text" placeholder="ED-A" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white font-mono">
+                </label>
+              </div>
+
+              <div class="rounded-xl bg-black/50 border border-gris/50 p-3 flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-semibold text-gris-claro">Coordenadas en plano (px)</span>
+                  <button type="button" id="btnAdminPickNode" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-azul/80 hover:bg-azul text-white text-[11px] font-semibold cursor-pointer">
+                    <i data-lucide="crosshair" class="w-3.5 h-3.5"></i> Mover pin en el mapa
+                  </button>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    X (px)
+                    <input id="adminNodeX" type="number" step="1" required class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white font-mono">
+                  </label>
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Y (px)
+                    <input id="adminNodeY" type="number" step="1" required class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white font-mono">
+                  </label>
+                </div>
+              </div>
+
+              <div id="adminProfileFieldsWrap" class="flex flex-col gap-2.5">
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Descripción
+                  <textarea id="adminProfileDesc" rows="2" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white"></textarea>
+                </label>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Horario
+                    <input id="adminProfileHorario" type="text" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                  </label>
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Responsable
+                    <input id="adminProfileResp" type="text" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                  </label>
+                </div>
+                <div class="rounded-xl bg-black/50 border border-gris/50 p-3 flex flex-col gap-2">
+                  <span class="text-[11px] font-semibold text-gris-claro">Fotografía del edificio (Supabase Storage · máx. 3 MB)</span>
+                  <img id="adminPhotoPreview" alt="Vista previa del edificio" class="hidden w-full h-24 object-cover rounded-lg border border-gris/50">
+                  <div class="flex items-center gap-2">
+                    <input id="adminProfileFile" type="file" accept="image/webp,image/jpeg,image/png" class="flex-1 min-w-0 text-[11px] text-gris-claro file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-gris-oscuro file:text-white file:text-[11px] file:font-semibold hover:file:bg-gris cursor-pointer">
+                    <button type="button" id="btnAdminUploadPhoto" class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-azul/85 hover:bg-azul text-white text-[11px] font-semibold cursor-pointer">
+                      <i data-lucide="upload" class="w-3.5 h-3.5"></i> Subir foto
+                    </button>
+                  </div>
+                  <p id="adminPhotoHint" class="text-[11px] text-sky-300 empty:hidden"></p>
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    URL de imagen (editable o generada al subir)
+                    <input id="adminProfileImg" type="url" placeholder="https://…" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                  </label>
+                </div>
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Etiquetas / tags (separadas por coma)
+                  <input id="adminProfileTags" type="text" placeholder="aulas, laboratorios, computo" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                </label>
+              </div>
+
+              <button type="submit" class="bg-azul hover:bg-azul-claro border border-azul-claro/60 text-white font-semibold py-2 rounded-xl text-xs cursor-pointer transition-colors">
+                Guardar cambios del edificio
+              </button>
+            </form>
+          </div>
+
+          <!-- PESTAÑA 3: CALIBRACIÓN GPS EN CAMPO -->
+          <div id="adminSectionGps" class="hidden flex flex-col gap-3">
+            <div class="rounded-xl bg-black/60 border border-gris/60 p-3 flex flex-col gap-0.5">
+              <p id="adminGpsRmsStatus" class="text-xs font-bold text-amber-300">Sin calibrar</p>
+              <p id="adminGpsRmsDetail" class="text-[11px] text-gris-claro"></p>
+              <p id="adminGpsRmsHint" class="hidden text-[11px] text-sky-300 mt-1 leading-snug"></p>
+            </div>
+
+            <form id="adminGpsForm" class="rounded-xl bg-gris-oscuro/60 border border-gris/60 p-3 flex flex-col gap-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <h3 id="adminGpsFormTitle" class="text-xs font-bold text-sky-300">Nuevo punto de calibración</h3>
+                <button type="button" id="btnAdminResetGpsForm" class="text-[11px] text-gris-claro hover:text-white cursor-pointer">Limpiar</button>
+              </div>
+
+              <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                Etiqueta de referencia
+                <input id="adminGpsLabel" type="text" required placeholder="Ej. Esquina Explanada Norte" class="bg-black/70 border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+              </label>
+
+              <div class="flex flex-wrap gap-2">
+                <button type="button" id="btnAdminPickGpsMap" class="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-azul/80 hover:bg-azul text-white text-[11px] font-semibold cursor-pointer">
+                  <i data-lucide="crosshair" class="w-3.5 h-3.5"></i> Capturar punto en el mapa
+                </button>
+                <button type="button" id="btnAdminReadDeviceGps" class="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-800/80 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer">
+                  <i data-lucide="locate-fixed" class="w-3.5 h-3.5"></i> Leer GPS actual
+                </button>
+              </div>
+              <p id="adminGpsReadHint" class="text-[11px] text-sky-300 empty:hidden"></p>
+
+              <div class="grid grid-cols-2 gap-2">
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Plano X (px)
+                  <input id="adminGpsCanvasX" type="number" step="1" required class="bg-black/70 border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white font-mono">
+                </label>
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Plano Y (px)
+                  <input id="adminGpsCanvasY" type="number" step="1" required class="bg-black/70 border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white font-mono">
+                </label>
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Latitud (WGS84)
+                  <input id="adminGpsLat" type="number" step="any" required class="bg-black/70 border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white font-mono">
+                </label>
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Longitud (WGS84)
+                  <input id="adminGpsLng" type="number" step="any" required class="bg-black/70 border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white font-mono">
+                </label>
+              </div>
+
+              <label class="flex items-center gap-2 text-xs text-gris-claro cursor-pointer">
+                <input id="adminGpsActive" type="checkbox" checked class="accent-azul-claro"> Punto activo para transformación afín
+              </label>
+
+              <button type="submit" class="bg-azul hover:bg-azul-claro border border-azul-claro/60 text-white font-semibold py-2 rounded-xl text-xs cursor-pointer">
+                Guardar punto GPS
+              </button>
+            </form>
+
+            <div id="adminGpsList" class="flex flex-col gap-2"></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

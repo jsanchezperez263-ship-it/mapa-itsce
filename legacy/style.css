@@ -1,0 +1,45 @@
+:root {
+  --azul: #002F6C;
+  --azul-claro: #2F6DB5;
+  --gris: #63666A;
+  --negro: #000000;
+}
+html, body { background: var(--negro); }
+
+/* Barras de desplazamiento */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #121314; }
+::-webkit-scrollbar-thumb { background: var(--gris); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--azul-claro); }
+
+/* El mapa */
+#mapCanvas { touch-action: none; background-color: var(--negro); }
+
+/* Cambio entre pantallas */
+[hidden] { display: none !important; }
+#pantallaInicio:not([hidden]), #pantallaMapa:not([hidden]) { animation: aparecer .45s ease both; }
+@keyframes aparecer { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+/* Fondo de bienvenida: cuadrícula gris tipo plano + brillo azul */
+.fondo-mapa {
+  background-color: #040914;
+  background-image:
+    radial-gradient(ellipse at 72% 48%, rgba(47, 109, 181, 0.34), transparent 55%),
+    radial-gradient(ellipse at 18% 82%, rgba(249, 115, 22, 0.16), transparent 50%),
+    radial-gradient(ellipse at 25% 22%, rgba(0, 47, 108, 0.75), transparent 60%),
+    linear-gradient(rgba(180, 182, 184, 0.12) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(180, 182, 184, 0.12) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+}
+.ruta-deco { animation: marcha 2.5s linear infinite; }
+@keyframes marcha { to { stroke-dashoffset: -44; } }
+@media (prefers-reduced-motion: reduce) { .ruta-deco, #pantallaInicio, #pantallaMapa { animation: none !important; } }
+
+/* Pantalla del mapa: toda la ventana en computadora; en celular se desplaza */
+#pantallaMapa { min-height: 100vh; }
+#pantallaMapa main > section { min-height: 60vh; }
+@media (min-width: 1024px) {
+  #pantallaMapa { height: 100vh; }
+  #pantallaMapa main > section { min-height: 0; }
+}
+
