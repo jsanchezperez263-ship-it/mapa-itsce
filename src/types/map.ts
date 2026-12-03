@@ -162,3 +162,41 @@ export interface CampusLoadResult {
   data: CampusDataset;
   source: CampusDataSource;
 }
+
+export type ManeuverType =
+  | 'depart'
+  | 'straight'
+  | 'slight-left'
+  | 'slight-right'
+  | 'left'
+  | 'right'
+  | 'u-turn'
+  | 'arrive';
+
+export interface NavigationStep {
+  readonly index: number;
+  readonly maneuver: ManeuverType;
+  readonly instruction: string;
+  readonly distanceMeters: number;
+  readonly displayDistanceMeters: number;
+  readonly point: Point;
+  readonly nodeIndex: number;
+  readonly cumulativeDistanceMeters: number;
+  readonly outgoingAngleRad: number;
+  readonly landmark?: string;
+}
+
+export interface NavigationProgress {
+  readonly activeStepIndex: number;
+  readonly activeStep: NavigationStep;
+  readonly nextManeuverStep: NavigationStep | null;
+  readonly distanceToNextManeuverMeters: number;
+  readonly remainingDistanceMeters: number;
+  readonly remainingMinutes: number;
+  readonly crossTrackErrorMeters: number;
+  readonly projectedPoint: Point;
+  readonly traversedPath: readonly Point[];
+  readonly remainingPath: readonly Point[];
+  readonly arrived: boolean;
+  readonly offRoute: boolean;
+}

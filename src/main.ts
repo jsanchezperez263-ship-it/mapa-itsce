@@ -18,13 +18,17 @@ import { ViewportController } from './engine/viewport-controller';
 import { findNearestGraphAnchor } from './lib/geo-transform';
 import { buildIndex, planRoutes, type GraphIndex, type MetricsConfig } from './lib/graph';
 import { createSearchIndex, type CampusSearchIndex } from './lib/search-index';
+import { buildTurnByTurnSteps, roundDisplayMeters } from './lib/turn-by-turn';
 import { CampusRepository } from './services/campus-repository';
 import { GpsTracker, type GpsTrackerSnapshot } from './services/gps-tracker';
+import { NavigationSession } from './services/navigation-session';
 import { registerPwaServiceWorker } from './services/pwa';
+import { VoiceNavigator } from './services/voice-navigator';
 import type { BuildingProfile, CampusDataSource, CampusDataset, CampusNode, GraphAnchor, Route } from './types/map';
 import { createAdminPanel, type AdminPickKind } from './ui/admin-panel';
 import { createBuildingDrawer } from './ui/building-drawer';
 import { byId } from './ui/dom';
+import { createNavigationBanner } from './ui/navigation-banner';
 import { renderRoutePanel, type RouteOriginOverride, type RoutePanelOptions } from './ui/route-panel';
 import { initScreens, showError } from './ui/screens';
 import { createSearchBar } from './ui/search-bar';
@@ -129,14 +133,155 @@ const panelOpts: RoutePanelOptions = {
   alternativeColors: ROUTE_COLORS.alternatives,
   onSelectRoute: (selectedIdx) => {
     if (!routeState.routes || selectedIdx < 0 || selectedIdx >= routeState.routes.length) return;
-    commit({ ...routeState, activeRouteIndex: selectedIdx });
+    const nextState: RouteState = { ...routeState, activeRouteIndex: selectedIdx };
+    syncNavigationForRoute(nextState, false);
+    commit(nextState);
+    if (gpsSnapshot?.fix?.isInsideCampus) {
+      navigationSession.updatePosition({ x: gpsSnapshot.fix.x, y: gpsSnapshot.fix.y });
+    }
   },
 };
 
-/* ---------- Estado GPS ---------- */
+/* ---------- Estado GPS, Voz y Navegación Turn-by-Turn ---------- */
 let gpsAnchor: GraphAnchor | null = null;
 let gpsSnapshot: GpsTrackerSnapshot;
 let autoFocusOnNextFix = false;
+const preWarnedSteps = new Set<number>();
+
+const voice = new VoiceNavigator((muted) => {
+  navBanner.setMuted(muted);
+});
+
+const navBanner = createNavigationBanner({
+  onToggleMute: () => {
+    voice.toggleMuted();
+  },
+  onRepeat: () => {
+    voice.unlock();
+    const text = navBanner.getCurrentInstructionText();
+    if (text) {
+      voice.speak(text, { priority: 'high', force: true });
+    }
+  },
+  onCenter: () => {
+    if (gpsSnapshot.fix?.isInsideCampus) {
+      viewport.focusOnPoint(gpsSnapshot.fix.x, gpsSnapshot.fix.y);
+      return;
+    }
+    const activeRoute = routeState.routes?.[routeState.activeRouteIndex] ?? routeState.routes?.[0];
+    if (activeRoute) {
+      const pts = activeRoute.camino.map(lookup).filter((n): n is CampusNode => n !== undefined);
+      viewport.fitBounds(pts);
+    }
+  },
+  onExit: () => {
+    reset();
+  },
+});
+navBanner.setMuted(voice.isMuted());
+
+function syncBannerForState(state: RouteState): void {
+  const activeRoute = state.routes?.[state.activeRouteIndex] ?? state.routes?.[0];
+  if (!activeRoute || !state.destination) {
+    navBanner.hide();
+    return;
+  }
+  const destName = lookup(state.destination)?.nombre || 'tu destino';
+  const totalMeters = activeRoute.metrics.meters + (state.originOverride?.approachMeters ?? 0);
+  navBanner.show({
+    destinationName: destName,
+    totalMeters,
+    steps: navigationSession.getSteps(),
+    progress: navigationSession.getProgress(),
+  });
+}
+
+const navigationSession = new NavigationSession({
+  metersPerPixel: METERS_PER_PIXEL,
+  walkingSpeedMps: WALKING_SPEED_MPS,
+  callbacks: {
+    onProgress: (progress) => {
+      renderer.update({ navigationProgress: progress });
+      renderRoutePanel(routeState.routes, panelOpts, routeState.originOverride, routeState.activeRouteIndex, {
+        steps: navigationSession.getSteps(),
+        progress,
+      });
+      syncBannerForState(routeState);
+
+      // Pre-aviso de giro (<= 18 m antes de la maniobra si el tramo previo superaba 25 m)
+      if (!progress.arrived && progress.nextManeuverStep) {
+        const next = progress.nextManeuverStep;
+        const legLength = Math.max(
+          progress.activeStep.distanceMeters,
+          next.cumulativeDistanceMeters - progress.activeStep.cumulativeDistanceMeters,
+        );
+        if (
+          next.maneuver !== 'arrive' &&
+          next.maneuver !== 'straight' &&
+          !preWarnedSteps.has(next.index) &&
+          legLength > 25 &&
+          progress.distanceToNextManeuverMeters <= 18 &&
+          progress.distanceToNextManeuverMeters >= 8
+        ) {
+          preWarnedSteps.add(next.index);
+          voice.speak(
+            `En ${Math.round(progress.distanceToNextManeuverMeters)} metros, ${next.instruction}`,
+            {
+              priority: 'high',
+              vibratePattern: [50],
+              dedupeKey: `pre:${next.index}`,
+            },
+          );
+        }
+      }
+    },
+    onStepChange: (step) => {
+      if (step.maneuver === 'depart' || step.maneuver === 'arrive') return;
+      voice.speak(step.instruction, {
+        priority: 'high',
+        vibratePattern: [70],
+        dedupeKey: `step:${step.index}`,
+      });
+    },
+    onArrive: (destinationNode) => {
+      const destName = destinationNode.nombre || 'tu destino';
+      voice.speak(`Has llegado a tu destino: ${destName}`, {
+        priority: 'high',
+        vibratePattern: [120, 80, 180],
+        dedupeKey: `arrive:${destinationNode.id}`,
+      });
+      navBanner.showArrival(destName);
+    },
+    onOffRoute: () => {
+      voice.speak('Te desviaste de la ruta. Recalculando trayecto', {
+        priority: 'high',
+        vibratePattern: [90, 60, 90],
+        dedupeKey: `offroute:${Math.floor(Date.now() / 5000)}`,
+      });
+      navBanner.showToast('Te desviaste de la ruta · Recalculando trayecto…', 'warning');
+      if (routeState.destination && gpsAnchor && lookup(routeState.destination)) {
+        computeRoutes(GPS_ORIGIN_VALUE, routeState.destination, {
+          fitCamera: false,
+          closePlanner: false,
+          preserveCooldown: true,
+          announceStart: false,
+        });
+      }
+    },
+  },
+});
+
+function syncNavigationForRoute(state: RouteState, preserveCooldown: boolean): void {
+  preWarnedSteps.clear();
+  const activeRoute = state.routes?.[state.activeRouteIndex] ?? state.routes?.[0];
+  if (!activeRoute) {
+    navigationSession.clear();
+    return;
+  }
+  const pathNodes = activeRoute.camino.map(lookup).filter((n): n is CampusNode => n !== undefined);
+  const steps = buildTurnByTurnSteps(pathNodes, METERS_PER_PIXEL, buildings);
+  navigationSession.setRoute(pathNodes, steps, preserveCooldown);
+}
 
 function syncGpsOriginOption(available: boolean): void {
   const existing = ui.start.querySelector<HTMLOptionElement>(`option[value="${GPS_ORIGIN_VALUE}"]`);
@@ -162,25 +307,45 @@ function commit(next: RouteState): void {
   syncGpsOriginOption(gpsAnchor !== null);
   ui.start.value = next.origin ?? '';
   ui.end.value = next.destination ?? '';
+  const hasRoute = next.routes !== null && next.routes.length > 0;
+  if (!hasRoute) navigationSession.clear();
+  const progress = hasRoute ? navigationSession.getProgress() : null;
   renderer.update({
     routes: orderedRoutesForCanvas(next.routes, next.activeRouteIndex),
     originId: next.resolvedOriginId ?? next.origin,
     destinationId: next.destination,
+    navigationProgress: progress,
   });
-  renderRoutePanel(next.routes, panelOpts, next.originOverride, next.activeRouteIndex);
+  renderRoutePanel(
+    next.routes,
+    panelOpts,
+    next.originOverride,
+    next.activeRouteIndex,
+    hasRoute ? { steps: navigationSession.getSteps(), progress } : undefined,
+  );
+  syncBannerForState(next);
 }
 
 function computeRoutes(
   origin: string,
   destination: string,
-  options: { readonly fitCamera?: boolean; readonly closePlanner?: boolean } = {},
+  options: {
+    readonly fitCamera?: boolean;
+    readonly closePlanner?: boolean;
+    readonly preserveCooldown?: boolean;
+    readonly announceStart?: boolean;
+  } = {},
 ): void {
-  const { fitCamera = true, closePlanner = true } = options;
+  const { fitCamera = true, closePlanner = true, preserveCooldown = false, announceStart = true } = options;
   const isGpsOrigin = origin === GPS_ORIGIN_VALUE;
   const startNodeId = isGpsOrigin ? (gpsAnchor?.routingNodeId ?? null) : origin;
   if (!startNodeId) {
     flashInvalid(ui.start);
     return;
+  }
+
+  if (announceStart) {
+    voice.unlock();
   }
 
   const k = ui.chkAlternatives.checked ? ALTERNATIVE_ROUTES_K : 1;
@@ -194,14 +359,38 @@ function computeRoutes(
         }
       : undefined;
 
-  commit({
+  const nextState: RouteState = {
     origin,
     destination,
     routes,
     activeRouteIndex: 0,
     resolvedOriginId: startNodeId,
     originOverride,
-  });
+  };
+  syncNavigationForRoute(nextState, preserveCooldown);
+  commit(nextState);
+  if (gpsSnapshot?.fix?.isInsideCampus) {
+    navigationSession.updatePosition({ x: gpsSnapshot.fix.x, y: gpsSnapshot.fix.y });
+  }
+
+  const primaryRoute = routes[0];
+  if (announceStart && primaryRoute) {
+    const destName = lookup(destination)?.nombre || 'tu destino';
+    const totalM = roundDisplayMeters(primaryRoute.metrics.meters + (originOverride?.approachMeters ?? 0));
+    const steps = navigationSession.getSteps();
+    const firstInstruction = steps[1]?.instruction ?? steps[0]?.instruction ?? '';
+    voice.resetDedupe();
+    voice.speak(
+      `Iniciando ruta hacia ${destName}. Distancia total ${totalM} metros. ${firstInstruction}`,
+      {
+        priority: 'high',
+        vibratePattern: [60],
+        dedupeKey: `start:${startNodeId}>${destination}`,
+      },
+    );
+    navBanner.hideArrival();
+    navBanner.showToast(`Navegación iniciada hacia ${destName}`, 'info');
+  }
 
   if (fitCamera) {
     const puntos: Array<{ x: number; y: number }> = routes
@@ -227,6 +416,9 @@ function onCalculate(): void {
 }
 
 function reset(): void {
+  voice.cancel();
+  preWarnedSteps.clear();
+  navBanner.hide();
   commit({ origin: null, destination: null, routes: null, activeRouteIndex: 0, resolvedOriginId: null });
   buildingDrawer.close();
   searchBar.clear();
@@ -454,6 +646,20 @@ const tracker = new GpsTracker({
       viewport.focusOnPoint(snapshot.fix.x, snapshot.fix.y);
     }
 
+    if (navigationSession.hasActiveRoute()) {
+      if (snapshot.fix?.isInsideCampus) {
+        navigationSession.updatePosition({ x: snapshot.fix.x, y: snapshot.fix.y });
+      } else if (!snapshot.fix) {
+        navigationSession.resetProgress();
+        renderer.update({ navigationProgress: null });
+        renderRoutePanel(routeState.routes, panelOpts, routeState.originOverride, routeState.activeRouteIndex, {
+          steps: navigationSession.getSteps(),
+          progress: null,
+        });
+        syncBannerForState(routeState);
+      }
+    }
+
     updateGpsUi(snapshot);
   },
 });
@@ -498,7 +704,7 @@ function applyDataset(nextData: CampusDataset, source: CampusDataSource): void {
   const destination = savedDestination && lookup(savedDestination) ? savedDestination : null;
 
   if (origin && destination && origin !== destination) {
-    computeRoutes(origin, destination, { fitCamera: false, closePlanner: false });
+    computeRoutes(origin, destination, { fitCamera: false, closePlanner: false, announceStart: false });
   } else {
     commit({ origin, destination, routes: null, activeRouteIndex: 0, resolvedOriginId: null });
   }
@@ -676,6 +882,8 @@ if (import.meta.env.DEV || !tracker.isCalibrated) {
 }
 
 window.addEventListener('beforeunload', () => {
+  voice.destroy();
+  navBanner.destroy();
   tracker.destroy();
   adminPanel.destroy();
 });

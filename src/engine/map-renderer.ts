@@ -1,6 +1,6 @@
 import { HIT_RADIUS_MOUSE_PX, HIT_RADIUS_TOUCH_PX, MAX_DEVICE_PIXEL_RATIO, ROUTE_COLORS } from '../config';
 import type { GraphIndex } from '../lib/graph';
-import type { CampusEdge, CampusNode, GpsCalibrationPoint, GpsFix, Point, WorldRect } from '../types/map';
+import type { CampusEdge, CampusNode, GpsCalibrationPoint, GpsFix, NavigationProgress, Point, WorldRect } from '../types/map';
 import { SpatialGrid } from './spatial-index';
 import type { ViewportController } from './viewport-controller';
 
@@ -26,6 +26,8 @@ export interface RenderState {
   readonly adminGpsPoints: readonly GpsCalibrationPoint[];
   /** Capa visual Admin (pestaña Edificios): nodo/edificio en edición resaltado */
   readonly adminFocusNodeId: string | null;
+  /** Progreso dinámico de navegación Turn-by-Turn */
+  readonly navigationProgress: NavigationProgress | null;
 }
 
 export interface MapRendererOptions {
@@ -61,6 +63,11 @@ const THEME = {
   adminGpsInactive: '#f59e0b',
   adminFocusRing: '#38bdf8',
   adminFocusHalo: 'rgba(56, 189, 248, 0.24)',
+  traversedRoute: 'rgba(148, 163, 184, 0.72)',
+  traversedCasing: 'rgba(15, 23, 42, 0.85)',
+  maneuverBg: '#002F6C',
+  maneuverRing: '#facc15',
+  maneuverHalo: 'rgba(250, 204, 21, 0.28)',
   font: 'system-ui, -apple-system, "Segoe UI", Arial, sans-serif',
 } as const;
 
@@ -85,6 +92,7 @@ const DEFAULT_STATE: RenderState = {
   gps: null,
   adminGpsPoints: [],
   adminFocusNodeId: null,
+  navigationProgress: null,
 };
 
 /**
@@ -271,6 +279,7 @@ export class MapRenderer {
     if (this.state.showNetwork) this.drawNetwork(k);
     this.drawRoutes(k);
     this.drawMarkers(k);
+    this.drawNextManeuverMarker(k);
     this.drawAdminFocusNode(k);
     this.drawLabels(k, visible);
     this.drawAdminGpsPoints(k, visible);
@@ -314,25 +323,47 @@ export class MapRenderer {
       const r = alternativas[i];
       if (r) this.strokePath(r.camino, colores[i % colores.length] ?? colores[0], 4, k, [10, 7]);
     }
+    const nav = this.state.navigationProgress;
+    if (nav) {
+      if (nav.traversedPath.length >= 2) {
+        this.strokePointPath(nav.traversedPath, THEME.traversedRoute, THEME.traversedCasing, 4.5, k, null);
+      }
+      if (nav.remainingPath.length >= 2) {
+        this.strokePointPath(nav.remainingPath, ROUTE_COLORS.main, THEME.casing, 5, k, null);
+      }
+      return;
+    }
     if (principal) this.strokePath(principal.camino, ROUTE_COLORS.main, 5, k, null);
   }
 
   private strokePath(ids: readonly string[], color: string, ancho: number, k: number, guion: readonly number[] | null): void {
-    if (ids.length < 2) return;
-    const { ctx } = this;
-    ctx.beginPath();
-    let primero = true;
+    const pts: Point[] = [];
     for (const id of ids) {
       const p = this.node(id);
-      if (!p) continue;
-      if (primero) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
-      primero = false;
+      if (p) pts.push({ x: p.x, y: p.y });
     }
+    this.strokePointPath(pts, color, THEME.casing, ancho, k, guion);
+  }
+
+  private strokePointPath(
+    pts: readonly Point[],
+    color: string,
+    casingColor: string,
+    ancho: number,
+    k: number,
+    guion: readonly number[] | null,
+  ): void {
+    if (pts.length < 2) return;
+    const { ctx } = this;
+    ctx.beginPath();
+    pts.forEach((p, idx) => {
+      if (idx === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    });
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.setLineDash([]);
-    ctx.strokeStyle = THEME.casing;
+    ctx.strokeStyle = casingColor;
     ctx.lineWidth = (ancho + 4) * k;
     ctx.stroke();
     ctx.setLineDash(guion ? guion.map((d) => d * k) : []);
@@ -502,6 +533,59 @@ export class MapRenderer {
     ctx.stroke();
 
     this.drawLabel('Estás aquí', g, THEME.gpsAccent, 'top', k, vis);
+  }
+
+  /** Dibuja una flecha direccional destacada en el próximo punto de giro Turn-by-Turn. */
+  private drawNextManeuverMarker(k: number): void {
+    const nav = this.state.navigationProgress;
+    if (!nav || nav.arrived) return;
+
+    const active = nav.activeStep;
+    const isTurnActive =
+      active.maneuver === 'slight-left' ||
+      active.maneuver === 'slight-right' ||
+      active.maneuver === 'left' ||
+      active.maneuver === 'right' ||
+      active.maneuver === 'u-turn';
+    const step = isTurnActive ? active : nav.nextManeuverStep;
+    if (!step) return;
+
+    const { ctx } = this;
+    const { x, y } = step.point;
+
+    ctx.beginPath();
+    ctx.arc(x, y, 16 * k, 0, Math.PI * 2);
+    ctx.fillStyle = THEME.maneuverHalo;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(x, y, 10.5 * k, 0, Math.PI * 2);
+    ctx.fillStyle = THEME.maneuverBg;
+    ctx.fill();
+    ctx.strokeStyle = THEME.maneuverRing;
+    ctx.lineWidth = 2.5 * k;
+    ctx.stroke();
+
+    // Flecha blanca apuntando en la dirección de salida del giro (o bandera/círculo si es llegada)
+    ctx.save();
+    ctx.translate(x, y);
+    if (step.maneuver === 'arrive') {
+      ctx.beginPath();
+      ctx.arc(0, 0, 4 * k, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+    } else {
+      ctx.rotate(step.outgoingAngleRad);
+      ctx.beginPath();
+      ctx.moveTo(6 * k, 0);
+      ctx.lineTo(-3.5 * k, -4.5 * k);
+      ctx.lineTo(-1.5 * k, 0);
+      ctx.lineTo(-3.5 * k, 4.5 * k);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   /** Resalta con anillo luminoso y mira el edificio/nodo seleccionado en el panel Admin. */

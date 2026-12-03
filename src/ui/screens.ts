@@ -12,6 +12,7 @@ import {
   Minus,
   Navigation,
   Plus,
+  RefreshCw,
   RotateCcw,
   Route,
   Search,
@@ -19,6 +20,8 @@ import {
   SlidersHorizontal,
   Upload,
   User,
+  Volume2,
+  VolumeX,
   X,
   createIcons,
 } from 'lucide';
@@ -40,6 +43,7 @@ export function refreshIcons(): void {
       RotateCcw,
       CheckCircle2,
       Plus,
+      RefreshCw,
       Minus,
       Maximize,
       Search,
@@ -47,6 +51,8 @@ export function refreshIcons(): void {
       SlidersHorizontal,
       Upload,
       User,
+      Volume2,
+      VolumeX,
       X,
     },
   });
