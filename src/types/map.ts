@@ -1,4 +1,5 @@
 export type NodeTipo = 'edificio' | 'cruce';
+export type GraphNodeCreateTipo = 'edificio' | 'cruce' | 'acceso';
 
 export interface Point {
   x: number;
@@ -21,6 +22,7 @@ export interface CampusNode {
 }
 
 export interface CampusEdge {
+  id?: string;
   from: string;
   to: string;
   /** Peso en píxeles; si falta se calcula como distancia euclidiana */
@@ -148,8 +150,25 @@ export interface GpsCalibrationPoint {
   activo: boolean;
 }
 
+/** Configuración espacial e institucional de un plantel (tenant). */
+export interface CampusConfig {
+  id: string;
+  slug: string;
+  nombre: string;
+  nombreCorto: string;
+  planoUrl: string;
+  boundsWidth: number;
+  boundsHeight: number;
+  metersPerPixel: number;
+  centerLat?: number | null;
+  centerLng?: number | null;
+  activo: boolean;
+}
+
 /** Conjunto completo de datos espaciales y catálogo del campus. */
 export interface CampusDataset {
+  campus: CampusConfig;
+  availableCampuses: CampusConfig[];
   graph: CampusGraph;
   profiles: BuildingProfile[];
   offices: CampusOffice[];

@@ -233,3 +233,33 @@ export function contarComponentes(graph: CampusGraph): number {
   }
   return comps;
 }
+
+export interface GraphTopologyHealth {
+  readonly nodeCount: number;
+  readonly edgeCount: number;
+  readonly buildingCount: number;
+  readonly isolatedNodeIds: readonly string[];
+  readonly connectedComponents: number;
+}
+
+/** Resume nodos, aristas, componentes conexas y nodos aislados (grado 0) del grafo. */
+export function analyzeGraphTopology(graph: CampusGraph): GraphTopologyHealth {
+  const degree = new Map<string, number>();
+  let buildingCount = 0;
+  for (const n of graph.nodes) {
+    degree.set(n.id, 0);
+    if (n.tipo === 'edificio') buildingCount += 1;
+  }
+  for (const e of graph.edges) {
+    if (degree.has(e.from)) degree.set(e.from, (degree.get(e.from) ?? 0) + 1);
+    if (degree.has(e.to)) degree.set(e.to, (degree.get(e.to) ?? 0) + 1);
+  }
+  const isolatedNodeIds = graph.nodes.filter((n) => (degree.get(n.id) ?? 0) === 0).map((n) => n.id);
+  return {
+    nodeCount: graph.nodes.length,
+    edgeCount: graph.edges.length,
+    buildingCount,
+    isolatedNodeIds,
+    connectedComponents: contarComponentes(graph),
+  };
+}

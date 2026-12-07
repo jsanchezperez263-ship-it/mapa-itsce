@@ -26,6 +26,14 @@ export interface RenderState {
   readonly adminGpsPoints: readonly GpsCalibrationPoint[];
   /** Capa visual Admin (pestaña Edificios): nodo/edificio en edición resaltado */
   readonly adminFocusNodeId: string | null;
+  /** Capa visual Admin (pestaña Red / Campus): red completa editable (aristas + cruces + accesos) */
+  readonly adminNetworkEdit: boolean;
+  /** Nodo origen seleccionado en modo "Conectar Nodos" */
+  readonly adminConnectFromId: string | null;
+  /** Nodo pendiente de confirmación de borrado (2 pasos) */
+  readonly adminPendingDeleteNodeId: string | null;
+  /** Clave o ID de arista pendiente de confirmación de borrado (2 pasos) */
+  readonly adminPendingDeleteEdgeKey: string | null;
   /** Progreso dinámico de navegación Turn-by-Turn */
   readonly navigationProgress: NavigationProgress | null;
 }
@@ -63,6 +71,15 @@ const THEME = {
   adminGpsInactive: '#f59e0b',
   adminFocusRing: '#38bdf8',
   adminFocusHalo: 'rgba(56, 189, 248, 0.24)',
+  adminNetEdgeBi: 'rgba(56, 189, 248, 0.72)',
+  adminNetEdgeUni: 'rgba(245, 158, 11, 0.8)',
+  adminNetEdgeDelete: '#f43f5e',
+  adminNetConnect: '#22d3ee',
+  adminNetConnectHalo: 'rgba(34, 211, 238, 0.28)',
+  adminNetDeleteHalo: 'rgba(244, 63, 94, 0.28)',
+  adminNetCruce: '#f59e0b',
+  adminNetAcceso: '#10b981',
+  adminNetEdificio: '#0ea5e9',
   traversedRoute: 'rgba(148, 163, 184, 0.72)',
   traversedCasing: 'rgba(15, 23, 42, 0.85)',
   maneuverBg: '#002F6C',
@@ -92,6 +109,10 @@ const DEFAULT_STATE: RenderState = {
   gps: null,
   adminGpsPoints: [],
   adminFocusNodeId: null,
+  adminNetworkEdit: false,
+  adminConnectFromId: null,
+  adminPendingDeleteNodeId: null,
+  adminPendingDeleteEdgeKey: null,
   navigationProgress: null,
 };
 
@@ -103,6 +124,7 @@ const DEFAULT_STATE: RenderState = {
 export class MapRenderer {
   private readonly ctx: CanvasRenderingContext2D;
   private grid: SpatialGrid<CampusNode>;
+  private allNodesGrid: SpatialGrid<CampusNode>;
   private opts: MapRendererOptions;
   private readonly resizeObserver: ResizeObserver;
   private image: HTMLImageElement | null = null;
@@ -134,6 +156,7 @@ export class MapRenderer {
     this.ctx = ctx;
     this.opts = opts;
     this.grid = new SpatialGrid(opts.markers);
+    this.allNodesGrid = new SpatialGrid(Array.from(opts.index.byId.values()));
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
     if (canvas.parentElement) this.resizeObserver.observe(canvas.parentElement);
@@ -155,6 +178,7 @@ export class MapRenderer {
   setGraph(opts: MapRendererOptions): void {
     this.opts = opts;
     this.grid = new SpatialGrid(opts.markers);
+    this.allNodesGrid = new SpatialGrid(Array.from(opts.index.byId.values()));
     this.requestRender();
   }
 
@@ -212,6 +236,51 @@ export class MapRenderer {
     const radio = pointerType === 'mouse' ? hitRadius : Math.max(hitRadius, HIT_RADIUS_TOUCH_PX);
     const p = this.viewport.clientToWorld(clientX, clientY);
     return this.grid.nearest(p.x, p.y, radio / this.viewport.scale);
+  }
+
+  /** Hit-testing sobre TODOS los nodos del grafo (edificios, accesos y cruces) para el Graph Builder. */
+  findAnyNodeAtScreenPoint(
+    clientX: number,
+    clientY: number,
+    hitRadius: number = HIT_RADIUS_MOUSE_PX,
+    pointerType = 'mouse',
+  ): CampusNode | null {
+    const radio = pointerType === 'mouse' ? hitRadius : Math.max(hitRadius, HIT_RADIUS_TOUCH_PX);
+    const p = this.viewport.clientToWorld(clientX, clientY);
+    return this.allNodesGrid.nearest(p.x, p.y, radio / this.viewport.scale);
+  }
+
+  /** Hit-testing de aristas por distancia punto-segmento en el plano (Graph Builder). */
+  findEdgeAtScreenPoint(
+    clientX: number,
+    clientY: number,
+    hitRadius: number = HIT_RADIUS_MOUSE_PX,
+    pointerType = 'mouse',
+  ): CampusEdge | null {
+    const radio = pointerType === 'mouse' ? hitRadius : Math.max(hitRadius, HIT_RADIUS_TOUCH_PX);
+    const p = this.viewport.clientToWorld(clientX, clientY);
+    const maxDistSq = (radio / this.viewport.scale) ** 2;
+    let best: CampusEdge | null = null;
+    let bestSq = maxDistSq;
+
+    for (const e of this.opts.edges) {
+      const a = this.node(e.from);
+      const b = this.node(e.to);
+      if (!a || !b) continue;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const lenSq = dx * dx + dy * dy;
+      const t = lenSq > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq)) : 0;
+      const projX = a.x + t * dx;
+      const projY = a.y + t * dy;
+      const dSq = (p.x - projX) ** 2 + (p.y - projY) ** 2;
+      if (dSq <= bestSq) {
+        bestSq = dSq;
+        best = e;
+      }
+    }
+
+    return best;
   }
 
   destroy(): void {
@@ -276,9 +345,11 @@ export class MapRenderer {
     const visible = viewport.visibleWorldRect();
 
     this.drawBase();
-    if (this.state.showNetwork) this.drawNetwork(k);
+    if (this.state.showNetwork && !this.state.adminNetworkEdit) this.drawNetwork(k);
+    if (this.state.adminNetworkEdit) this.drawAdminNetworkEdges(k);
     this.drawRoutes(k);
     this.drawMarkers(k);
+    if (this.state.adminNetworkEdit) this.drawAdminNetworkNodes(k, visible);
     this.drawNextManeuverMarker(k);
     this.drawAdminFocusNode(k);
     this.drawLabels(k, visible);
@@ -649,6 +720,91 @@ export class MapRenderer {
       ctx.stroke();
 
       this.drawLabel(pt.etiqueta, { x: pt.canvasX, y: pt.canvasY }, color, 'top', k, vis);
+    }
+  }
+
+  private isPendingDeleteEdge(edge: CampusEdge): boolean {
+    const pendingKey = this.state.adminPendingDeleteEdgeKey;
+    if (!pendingKey) return false;
+    if (edge.id && edge.id === pendingKey) return true;
+    return `${edge.from}>${edge.to}` === pendingKey || `${edge.to}>${edge.from}` === pendingKey;
+  }
+
+  /** Dibuja todas las aristas en modo edición (cian/ámbar discontinuas y rosa si pendiente de borrar). */
+  private drawAdminNetworkEdges(k: number): void {
+    const { ctx } = this;
+    ctx.lineCap = 'round';
+
+    for (const e of this.opts.edges) {
+      const a = this.node(e.from);
+      const b = this.node(e.to);
+      if (!a || !b) continue;
+      const isPendingDelete = this.isPendingDeleteEdge(e);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      if (isPendingDelete) {
+        ctx.setLineDash([]);
+        ctx.strokeStyle = THEME.adminNetEdgeDelete;
+        ctx.lineWidth = 4.5 * k;
+      } else {
+        ctx.setLineDash([8 * k, 5 * k]);
+        ctx.strokeStyle = e.bidireccional ? THEME.adminNetEdgeBi : THEME.adminNetEdgeUni;
+        ctx.lineWidth = 2.5 * k;
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  /** Dibuja todos los nodos clicables (cruces, accesos y edificios) y selecciones activas del Graph Builder. */
+  private drawAdminNetworkNodes(k: number, vis: WorldRect): void {
+    const { ctx } = this;
+    for (const n of this.opts.index.byId.values()) {
+      const isAcceso = n.tipo === 'edificio' && n.codigo === 'ACC';
+      const isCruce = n.tipo === 'cruce';
+      const radius = isCruce ? 5.5 : isAcceso ? 7.5 : 6.5;
+      const fill = isCruce ? THEME.adminNetCruce : isAcceso ? THEME.adminNetAcceso : THEME.adminNetEdificio;
+
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, radius * k, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.75 * k;
+      ctx.stroke();
+    }
+
+    const connectFrom = this.state.adminConnectFromId ? this.node(this.state.adminConnectFromId) : undefined;
+    if (connectFrom) {
+      ctx.beginPath();
+      ctx.arc(connectFrom.x, connectFrom.y, 17 * k, 0, Math.PI * 2);
+      ctx.fillStyle = THEME.adminNetConnectHalo;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(connectFrom.x, connectFrom.y, 12.5 * k, 0, Math.PI * 2);
+      ctx.strokeStyle = THEME.adminNetConnect;
+      ctx.lineWidth = 2.5 * k;
+      ctx.stroke();
+
+      this.drawLabel(`Origen A: ${connectFrom.nombre || connectFrom.id}`, connectFrom, THEME.adminNetConnect, 'top', k, vis);
+    }
+
+    const pendingDel = this.state.adminPendingDeleteNodeId ? this.node(this.state.adminPendingDeleteNodeId) : undefined;
+    if (pendingDel) {
+      ctx.beginPath();
+      ctx.arc(pendingDel.x, pendingDel.y, 17 * k, 0, Math.PI * 2);
+      ctx.fillStyle = THEME.adminNetDeleteHalo;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(pendingDel.x, pendingDel.y, 12.5 * k, 0, Math.PI * 2);
+      ctx.strokeStyle = THEME.adminNetEdgeDelete;
+      ctx.lineWidth = 2.5 * k;
+      ctx.stroke();
+
+      this.drawLabel('¿Borrar nodo? Toca de nuevo', pendingDel, THEME.adminNetEdgeDelete, 'top', k, vis);
     }
   }
 }

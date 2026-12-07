@@ -70,8 +70,8 @@
         <img src="/imagenes/mascota1.webp" width="640" height="482" decoding="async" alt="Mascota ITSCe" class="w-8 h-8 lg:w-9 lg:h-9 object-contain shrink-0">
         <div class="min-w-0">
           <h1 class="text-sm lg:text-base font-bold leading-none text-white whitespace-nowrap">
-            <span class="sm:hidden">ITSCe</span>
-            <span class="hidden sm:inline">MAPA TecNM Centla</span>
+            <span id="headerTitleShort" class="sm:hidden">ITSCe</span>
+            <span id="headerTitleLong" class="hidden sm:inline">MAPA TecNM Centla</span>
           </h1>
           <p class="hidden sm:block text-[11px] text-gris-claro truncate mt-0.5">Guía de edificios, oficinas y trámites</p>
         </div>
@@ -79,6 +79,7 @@
 
       <!-- Controles de cabecera -->
       <div class="flex items-center gap-1.5 lg:gap-2 shrink-0">
+        <select id="campusSwitcher" aria-label="Cambiar plantel" class="hidden max-w-[130px] sm:max-w-[180px] bg-gris-oscuro/90 border border-gris/60 rounded-lg px-2 py-1 text-[11px] font-semibold text-white cursor-pointer focus:outline-none focus:border-azul-claro"></select>
         <span id="dataSourceBadge" class="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-gris-oscuro/80 border border-gris/50 text-[10px] lg:text-[11px] font-medium text-gris-claro" title="Origen de datos del campus">
           <span id="dataSourceDot" class="w-1.5 h-1.5 rounded-full bg-gris-claro"></span>
           <span id="dataSourceText">Modo base</span>
@@ -529,7 +530,7 @@
       <div class="px-4 py-3 border-b border-gris/50 bg-black/70 flex items-center justify-between gap-2 shrink-0">
         <div class="flex items-center gap-2 min-w-0">
           <i data-lucide="shield" class="w-4 h-4 text-azul-claro shrink-0"></i>
-          <h2 class="text-sm font-bold text-white truncate">Panel Administrativo ITSCe</h2>
+          <h2 id="adminPanelTitle" class="text-sm font-bold text-white truncate">Panel Administrativo ITSCe</h2>
         </div>
         <button type="button" id="btnCloseAdmin" aria-label="Cerrar panel administrativo" class="p-1.5 rounded-lg bg-gris-oscuro hover:bg-gris text-gris-claro hover:text-white cursor-pointer">
           <i data-lucide="x" class="w-4 h-4"></i>
@@ -573,10 +574,11 @@
               <i data-lucide="log-out" class="w-3 h-3"></i> Salir
             </button>
           </div>
-          <div role="tablist" class="flex gap-1.5">
+          <div role="tablist" class="grid grid-cols-4 gap-1">
             <button type="button" role="tab" id="adminTabOffices" aria-selected="true">Oficinas</button>
             <button type="button" role="tab" id="adminTabBuildings" aria-selected="false">Edificios</button>
             <button type="button" role="tab" id="adminTabGps" aria-selected="false">GPS</button>
+            <button type="button" role="tab" id="adminTabNetwork" aria-selected="false">Red / Campus</button>
           </div>
           <div id="adminFeedback" class="hidden"></div>
         </div>
@@ -618,10 +620,16 @@
                   Trámites (separados por coma)
                   <textarea id="adminOfficeTramites" rows="2" placeholder="Constancia de estudios, Kardex, Inscripción" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white"></textarea>
                 </label>
-                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
-                  Palabras clave (separadas por coma)
+                <div class="flex flex-col gap-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <label for="adminOfficeKeywords" class="text-[11px] text-gris-claro">Palabras clave (separadas por coma)</label>
+                    <button type="button" id="btnAdminAiOffice" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-azul-claro/25 hover:bg-azul-claro/45 border border-sky-400/50 text-sky-200 text-[10px] font-semibold cursor-pointer transition-colors">
+                      <i data-lucide="sparkles" class="w-3 h-3 text-amber-300"></i>
+                      <span id="lblAdminAiOffice">Sugerir trámites y keywords con IA</span>
+                    </button>
+                  </div>
                   <input id="adminOfficeKeywords" type="text" placeholder="escolares, boleta, titulo" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
-                </label>
+                </div>
                 <label class="flex items-center gap-2 text-xs text-gris-claro cursor-pointer">
                   <input id="adminOfficeActive" type="checkbox" checked class="accent-azul-claro"> Oficina activa (visible en buscador)
                 </label>
@@ -674,10 +682,16 @@
               </div>
 
               <div id="adminProfileFieldsWrap" class="flex flex-col gap-2.5">
-                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
-                  Descripción
+                <div class="flex flex-col gap-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <label for="adminProfileDesc" class="text-[11px] text-gris-claro">Descripción</label>
+                    <button type="button" id="btnAdminAiBuilding" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-azul-claro/25 hover:bg-azul-claro/45 border border-sky-400/50 text-sky-200 text-[10px] font-semibold cursor-pointer transition-colors">
+                      <i data-lucide="sparkles" class="w-3 h-3 text-amber-300"></i>
+                      <span id="lblAdminAiBuilding">Redactar descripción y etiquetas con IA</span>
+                    </button>
+                  </div>
                   <textarea id="adminProfileDesc" rows="2" class="bg-gris-oscuro border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white"></textarea>
-                </label>
+                </div>
                 <div class="grid grid-cols-2 gap-2">
                   <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
                     Horario
@@ -773,6 +787,135 @@
             </form>
 
             <div id="adminGpsList" class="flex flex-col gap-2"></div>
+          </div>
+
+          <!-- PESTAÑA 4: CONSTRUCTOR VISUAL DE RED Y ALTA DE CAMPUS -->
+          <div id="adminSectionNetwork" class="hidden flex flex-col gap-3">
+            <!-- Salud topológica en vivo -->
+            <div class="rounded-xl bg-black/60 border border-gris/60 p-3 flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-sky-300">Salud topológica</span>
+                <button type="button" id="btnAdminRecalcWeights" class="px-2 py-0.5 rounded-md bg-gris-oscuro hover:bg-gris text-slate-200 border border-gris/60 text-[10px] font-semibold cursor-pointer">
+                  Recalcular pesos
+                </button>
+              </div>
+              <p id="adminTopoSummary" class="text-xs font-semibold text-white">0 nodos · 0 aristas</p>
+              <div id="adminTopoAlert" class="hidden rounded-lg bg-amber-950/70 border border-amber-500/50 px-2.5 py-1.5 text-[11px] text-amber-200 flex items-center justify-between gap-2">
+                <span id="adminTopoAlertText"></span>
+                <button type="button" id="btnAdminFocusIsolated" class="shrink-0 px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 text-amber-100 border border-amber-400/50 text-[10px] font-bold cursor-pointer">Ubicar</button>
+              </div>
+            </div>
+
+            <!-- Sección A: Constructor Visual de Grafo -->
+            <div class="rounded-xl bg-gris-oscuro/60 border border-gris/60 p-3 flex flex-col gap-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-xs font-bold text-white">Constructor de Grafo en Canvas</h3>
+                <button type="button" id="btnGraphModeStop" class="hidden px-2 py-0.5 rounded-md bg-gris-oscuro hover:bg-gris text-gris-claro hover:text-white border border-gris/60 text-[10px] font-semibold cursor-pointer">
+                  Salir de edición
+                </button>
+              </div>
+
+              <div class="grid grid-cols-3 gap-1.5">
+                <button type="button" id="btnGraphModeAddNode" class="py-1.5 px-2 rounded-lg bg-black/60 hover:bg-azul/60 border border-gris/60 text-[11px] font-semibold text-slate-200 cursor-pointer transition-colors">
+                  + Nodo
+                </button>
+                <button type="button" id="btnGraphModeConnect" class="py-1.5 px-2 rounded-lg bg-black/60 hover:bg-azul/60 border border-gris/60 text-[11px] font-semibold text-slate-200 cursor-pointer transition-colors">
+                  Conectar
+                </button>
+                <button type="button" id="btnGraphModeDelete" class="py-1.5 px-2 rounded-lg bg-black/60 hover:bg-rose-900/70 border border-gris/60 text-[11px] font-semibold text-slate-200 cursor-pointer transition-colors">
+                  Eliminar
+                </button>
+              </div>
+
+              <!-- Subpanel contextual: Agregar Nodo -->
+              <div id="adminGraphAddNodeFields" class="hidden rounded-lg bg-black/50 border border-azul-claro/40 p-2.5 flex flex-col gap-2">
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Tipo de nodo
+                    <select id="adminGraphNodeType" class="bg-gris-oscuro border border-gris rounded-lg px-2 py-1 text-xs text-white">
+                      <option value="cruce">Cruce peatonal</option>
+                      <option value="edificio">Edificio / Área</option>
+                      <option value="acceso">Acceso peatonal</option>
+                    </select>
+                  </label>
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Código (opcional)
+                    <input id="adminGraphNodeCode" type="text" placeholder="Ej. ED-C" class="bg-gris-oscuro border border-gris rounded-lg px-2 py-1 text-xs text-white font-mono">
+                  </label>
+                </div>
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Nombre (opcional; requerido si es edificio o se autogenera)
+                  <input id="adminGraphNodeName" type="text" placeholder="Ej. Laboratorio de Cómputo" class="bg-gris-oscuro border border-gris rounded-lg px-2 py-1 text-xs text-white">
+                </label>
+              </div>
+
+              <p id="adminGraphToolHint" class="text-[11px] text-sky-300 leading-snug">
+                Elige un modo para agregar nodos, unir pasillos o eliminar elementos directamente tocando el mapa.
+              </p>
+            </div>
+
+            <!-- Sección B: Alta / Edición de Plantel (Multi-Campus) -->
+            <details id="adminNewCampusDetails" class="rounded-xl bg-gris-oscuro/60 border border-gris/60 p-3">
+              <summary class="text-xs font-bold text-white cursor-pointer select-none flex items-center justify-between">
+                <span>Registrar nuevo campus (Multi-Plantel)</span>
+                <span class="text-[10px] font-medium text-sky-300">Expandir</span>
+              </summary>
+              <form id="adminCampusForm" class="mt-3 flex flex-col gap-2.5">
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Nombre corto
+                    <input id="adminCampusShort" type="text" required placeholder="ITVH" class="bg-black/70 border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                  </label>
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Slug URL
+                    <input id="adminCampusSlug" type="text" required placeholder="itvh" class="bg-black/70 border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white font-mono">
+                  </label>
+                </div>
+                <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                  Nombre institucional completo
+                  <input id="adminCampusName" type="text" required placeholder="Instituto Tecnológico de Villahermosa" class="bg-black/70 border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                </label>
+
+                <div class="rounded-lg bg-black/50 border border-gris/50 p-2.5 flex flex-col gap-2">
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Subir plano arquitectónico (WebP / PNG / JPG · máx. 8 MB)
+                    <input id="adminCampusMapFile" type="file" accept="image/webp,image/jpeg,image/png" class="text-[11px] text-gris-claro file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border-0 file:bg-gris-oscuro file:text-white file:text-[11px] file:font-semibold hover:file:bg-gris cursor-pointer">
+                  </label>
+                  <img id="adminCampusMapPreview" alt="Vista previa del plano" class="hidden w-full h-24 object-cover rounded-lg border border-gris/50">
+                  <p id="adminCampusMapHint" class="text-[11px] text-sky-300 empty:hidden"></p>
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    URL del plano (autocompletada al subir o externa)
+                    <input id="adminCampusUrl" type="text" placeholder="/imagenes/mapa.webp o https://…" class="bg-black/70 border border-gris rounded-lg px-2.5 py-1.5 text-xs text-white">
+                  </label>
+                </div>
+
+                <div class="grid grid-cols-3 gap-2">
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Ancho (px)
+                    <input id="adminCampusWidth" type="number" min="100" step="1" required placeholder="2350" class="bg-black/70 border border-gris rounded-lg px-2 py-1.5 text-xs text-white font-mono">
+                  </label>
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Alto (px)
+                    <input id="adminCampusHeight" type="number" min="100" step="1" required placeholder="1567" class="bg-black/70 border border-gris rounded-lg px-2 py-1.5 text-xs text-white font-mono">
+                  </label>
+                  <label class="flex flex-col gap-1 text-[11px] text-gris-claro">
+                    Escala (m/px)
+                    <input id="adminCampusScale" type="number" min="0.01" step="0.01" required value="0.58" class="bg-black/70 border border-gris rounded-lg px-2 py-1.5 text-xs text-white font-mono">
+                  </label>
+                </div>
+
+                <button type="submit" id="btnAdminSaveCampus" class="bg-azul hover:bg-azul-claro border border-azul-claro/60 text-white font-semibold py-2 rounded-xl text-xs cursor-pointer transition-colors">
+                  Guardar campus
+                </button>
+              </form>
+
+              <div id="adminCampusSwitchWrap" class="hidden mt-2.5 rounded-lg bg-emerald-950/70 border border-emerald-500/60 p-2.5 flex items-center justify-between gap-2">
+                <span id="adminCampusSwitchMsg" class="text-[11px] text-emerald-200 font-medium">Campus listo.</span>
+                <button type="button" id="btnAdminSwitchCreatedCampus" class="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer">
+                  Abrir campus →
+                </button>
+              </div>
+            </details>
           </div>
         </div>
       </div>

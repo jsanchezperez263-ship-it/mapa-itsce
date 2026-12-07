@@ -11,8 +11,25 @@ export interface AssistantResponse {
 }
 
 const ASSISTANT_ENDPOINT = '/api/campus-assistant';
+const ADMIN_ENRICH_ENDPOINT = '/api/admin-enrich';
 const REQUEST_TIMEOUT_MS = 8000;
+const ADMIN_ENRICH_TIMEOUT_MS = 10000;
 const MAX_QUESTION_LENGTH = 300;
+
+export interface OfficeEnrichResult {
+  readonly tramitesSugeridos: string[];
+  readonly keywords: string[];
+  readonly ubicacionSugerida: string;
+}
+
+export interface BuildingEnrichResult {
+  readonly descripcion: string;
+  readonly tags: string[];
+}
+
+export type AdminEnrichResponse<T> =
+  | { readonly ok: true; readonly data: T }
+  | { readonly ok: false; readonly error: string };
 
 const STOP_WORDS = new Set([
   'hola',
@@ -231,4 +248,103 @@ export async function askCampusAssistant(question: string, dataset: CampusDatase
   } finally {
     window.clearTimeout(timeoutId);
   }
+}
+
+async function postAdminEnrich(
+  payload: Record<string, unknown>,
+  accessToken: string,
+): Promise<AdminEnrichResponse<Record<string, unknown>>> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, error: 'Sin conexión a internet. Puedes completar los campos manualmente.' };
+  }
+
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), ADMIN_ENRICH_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(ADMIN_ENRICH_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+
+    const raw: unknown = await res.json().catch(() => null);
+    if (!res.ok) {
+      const msg =
+        isRecord(raw) && typeof raw.error === 'string'
+          ? raw.error
+          : res.status === 503
+            ? 'Servicio de IA no disponible en este entorno. Edita manualmente.'
+            : 'No fue posible autocompletar con IA.';
+      return { ok: false, error: msg };
+    }
+
+    if (!isRecord(raw)) {
+      return { ok: false, error: 'Respuesta inválida del asistente editorial.' };
+    }
+    return { ok: true, data: raw };
+  } catch {
+    return { ok: false, error: 'Servicio de IA no disponible en este momento. Puedes editar manualmente.' };
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
+export async function enrichOfficeWithAi(
+  input: { readonly nombre: string; readonly edificio: string | null; readonly tramitesActuales: readonly string[] },
+  accessToken: string,
+): Promise<AdminEnrichResponse<OfficeEnrichResult>> {
+  const res = await postAdminEnrich(
+    {
+      mode: 'office',
+      nombre: input.nombre,
+      edificio: input.edificio,
+      tramitesActuales: input.tramitesActuales,
+    },
+    accessToken,
+  );
+  if (!res.ok) return res;
+
+  const tramitesSugeridos = Array.isArray(res.data.tramitesSugeridos)
+    ? res.data.tramitesSugeridos.filter((t): t is string => typeof t === 'string')
+    : [];
+  const keywords = Array.isArray(res.data.keywords)
+    ? res.data.keywords.filter((k): k is string => typeof k === 'string')
+    : [];
+  const ubicacionSugerida = typeof res.data.ubicacionSugerida === 'string' ? res.data.ubicacionSugerida : '';
+
+  return {
+    ok: true,
+    data: { tramitesSugeridos, keywords, ubicacionSugerida },
+  };
+}
+
+export async function enrichBuildingWithAi(
+  input: { readonly nombre: string; readonly codigo: string | null; readonly oficinasAsociadas: readonly string[] },
+  accessToken: string,
+): Promise<AdminEnrichResponse<BuildingEnrichResult>> {
+  const res = await postAdminEnrich(
+    {
+      mode: 'building',
+      nombre: input.nombre,
+      codigo: input.codigo,
+      oficinasAsociadas: input.oficinasAsociadas,
+    },
+    accessToken,
+  );
+  if (!res.ok) return res;
+
+  const descripcion = typeof res.data.descripcion === 'string' ? res.data.descripcion : '';
+  const tags = Array.isArray(res.data.tags)
+    ? res.data.tags.filter((t): t is string => typeof t === 'string')
+    : [];
+
+  return {
+    ok: true,
+    data: { descripcion, tags },
+  };
 }

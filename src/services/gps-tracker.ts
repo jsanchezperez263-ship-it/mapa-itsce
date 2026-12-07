@@ -57,11 +57,12 @@ function mapGeolocationError(err: GeolocationPositionError): GpsError {
  * Limpia explícitamente `watchPosition` al detenerse o destruirse.
  */
 export class GpsTracker {
-  private readonly metersPerPixel: number;
-  private readonly bounds: GeoBounds;
+  private metersPerPixel: number;
+  private bounds: GeoBounds;
   private readonly emaAlpha: number;
   private readonly onUpdate: (snapshot: GpsTrackerSnapshot) => void;
 
+  private calibrationPoints: readonly GpsCalibrationPoint[] = [];
   private transform: GeoTransform | null = null;
   private watchId: number | null = null;
   private status: GpsStatus = 'idle';
@@ -95,7 +96,20 @@ export class GpsTracker {
     };
   }
 
+  setConfig(opts: { metersPerPixel?: number; bounds?: GeoBounds }): void {
+    if (typeof opts.metersPerPixel === 'number' && Number.isFinite(opts.metersPerPixel) && opts.metersPerPixel > 0) {
+      this.metersPerPixel = opts.metersPerPixel;
+    }
+    if (opts.bounds) {
+      this.bounds = opts.bounds;
+    }
+    if (this.calibrationPoints.length > 0) {
+      this.setCalibrationPoints(this.calibrationPoints);
+    }
+  }
+
   setCalibrationPoints(points: readonly GpsCalibrationPoint[]): void {
+    this.calibrationPoints = points;
     this.transform = fitAffineTransform(points, {
       metersPerPixel: this.metersPerPixel,
       bounds: this.bounds,

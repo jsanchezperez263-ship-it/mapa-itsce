@@ -1,17 +1,34 @@
 import type { Session } from '@supabase/supabase-js';
-import { METERS_PER_PIXEL } from '../config';
+import { buildCampusUrl, sanitizeCampusSlug } from '../lib/campus-resolver';
 import { fitAffineTransform } from '../lib/geo-transform';
+import { analyzeGraphTopology } from '../lib/graph';
 import { normalizeText } from '../lib/search-index';
 import { AdminService } from '../services/admin-service';
-import type { BuildingProfile, CampusDataset, CampusNode, CampusOffice, GpsCalibrationPoint } from '../types/map';
+import { enrichBuildingWithAi, enrichOfficeWithAi } from '../services/ai-assistant';
+import type {
+  BuildingProfile,
+  CampusDataset,
+  CampusEdge,
+  CampusNode,
+  CampusOffice,
+  GpsCalibrationPoint,
+  GraphNodeCreateTipo,
+} from '../types/map';
 import { byId } from './dom';
 
 export type AdminPickKind = 'node' | 'gps';
-type AdminTab = 'offices' | 'buildings' | 'gps';
+export type GraphToolMode = 'none' | 'add-node' | 'connect' | 'delete';
+type AdminTab = 'offices' | 'buildings' | 'gps' | 'network';
 
 export interface AdminCanvasOverlay {
   readonly gpsPoints: readonly GpsCalibrationPoint[];
   readonly focusNodeId: string | null;
+  readonly networkEdit: boolean;
+  readonly connectFromNodeId: string | null;
+  readonly pendingDeleteNodeId: string | null;
+  readonly pendingDeleteEdgeKey: string | null;
+  readonly graphToolMode: GraphToolMode;
+  readonly graphToolBanner: string | null;
 }
 
 export interface AdminPanelCallbacks {
@@ -23,12 +40,21 @@ export interface AdminPanelCallbacks {
   readonly onClose: () => void;
 }
 
+export interface GraphCanvasTapPayload {
+  readonly x: number;
+  readonly y: number;
+  readonly node: CampusNode | null;
+  readonly edge: CampusEdge | null;
+}
+
 export interface AdminPanelController {
   open(): void;
   close(): void;
   isOpen(): boolean;
   setDataset(dataset: CampusDataset): void;
   receiveMapPick(kind: AdminPickKind, x: number, y: number): void;
+  handleGraphCanvasTap(payload: GraphCanvasTapPayload): void;
+  cancelGraphTool(): void;
   destroy(): void;
 }
 
@@ -37,6 +63,20 @@ const parseCsv = (raw: string): string[] =>
     .split(',')
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
+
+function mergeUniqueTerms(existing: readonly string[], incoming: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const item of [...existing, ...incoming]) {
+    const clean = item.trim();
+    if (!clean) continue;
+    const key = normalizeText(clean);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(clean);
+  }
+  return merged;
+}
 
 /**
  * Panel Administrativo protegido con Supabase Auth:
@@ -55,6 +95,17 @@ export function createAdminPanel(
   let pendingDeleteGpsId: string | null = null;
   let pendingDeleteTimer: number | null = null;
 
+  // Estado del Graph Builder (pestaña Red / Campus)
+  let graphToolMode: GraphToolMode = 'none';
+  let connectFromNodeId: string | null = null;
+  let pendingDeleteNodeId: string | null = null;
+  let pendingDeleteEdgeKey: string | null = null;
+  let pendingGraphDeleteTimer: number | null = null;
+  let graphBusy = false;
+  let campusSlugEditedManually = false;
+  let campusMapPreviewObjectUrl: string | null = null;
+  let lastCreatedCampusSlug: string | null = null;
+
   // Listas completas (activas + inactivas) cargadas desde Supabase para administración
   let adminOffices: CampusOffice[] = initialDataset.offices;
   let adminGpsPoints: GpsCalibrationPoint[] = initialDataset.gpsCalibrationPoints;
@@ -64,6 +115,7 @@ export function createAdminPanel(
 
   /* ---------- Referencias DOM ---------- */
   const panel = byId('adminPanel');
+  const panelTitle = byId('adminPanelTitle');
   const backdrop = byId('adminPanelBackdrop');
   const btnClose = byId('btnCloseAdmin', HTMLButtonElement);
   const offlineNotice = byId('adminOfflineNotice');
@@ -83,11 +135,13 @@ export function createAdminPanel(
     offices: byId('adminTabOffices', HTMLButtonElement),
     buildings: byId('adminTabBuildings', HTMLButtonElement),
     gps: byId('adminTabGps', HTMLButtonElement),
+    network: byId('adminTabNetwork', HTMLButtonElement),
   };
   const tabSections: Record<AdminTab, HTMLElement> = {
     offices: byId('adminSectionOffices'),
     buildings: byId('adminSectionBuildings'),
     gps: byId('adminSectionGps'),
+    network: byId('adminSectionNetwork'),
   };
 
   // Tab 1: Oficinas
@@ -102,6 +156,8 @@ export function createAdminPanel(
   const officeHorario = byId('adminOfficeHorario', HTMLInputElement);
   const officeTramites = byId('adminOfficeTramites', HTMLTextAreaElement);
   const officeKeywords = byId('adminOfficeKeywords', HTMLInputElement);
+  const btnAiOffice = byId('btnAdminAiOffice', HTMLButtonElement);
+  const lblAiOffice = byId('lblAdminAiOffice');
   const officeActive = byId('adminOfficeActive', HTMLInputElement);
   const btnCancelOffice = byId('btnAdminCancelOffice', HTMLButtonElement);
   const officesList = byId('adminOfficesList');
@@ -116,6 +172,8 @@ export function createAdminPanel(
   const btnPickNode = byId('btnAdminPickNode', HTMLButtonElement);
   const profileFieldsWrap = byId('adminProfileFieldsWrap');
   const profileDesc = byId('adminProfileDesc', HTMLTextAreaElement);
+  const btnAiBuilding = byId('btnAdminAiBuilding', HTMLButtonElement);
+  const lblAiBuilding = byId('lblAdminAiBuilding');
   const profileHorario = byId('adminProfileHorario', HTMLInputElement);
   const profileResp = byId('adminProfileResp', HTMLInputElement);
   const profileImg = byId('adminProfileImg', HTMLInputElement);
@@ -143,6 +201,38 @@ export function createAdminPanel(
   const btnResetGpsForm = byId('btnAdminResetGpsForm', HTMLButtonElement);
   const gpsList = byId('adminGpsList');
 
+  // Tab 4: Red / Campus
+  const topoSummary = byId('adminTopoSummary');
+  const topoAlert = byId('adminTopoAlert');
+  const topoAlertText = byId('adminTopoAlertText');
+  const btnFocusIsolated = byId('btnAdminFocusIsolated', HTMLButtonElement);
+  const btnRecalcWeights = byId('btnAdminRecalcWeights', HTMLButtonElement);
+  const btnGraphModeAddNode = byId('btnGraphModeAddNode', HTMLButtonElement);
+  const btnGraphModeConnect = byId('btnGraphModeConnect', HTMLButtonElement);
+  const btnGraphModeDelete = byId('btnGraphModeDelete', HTMLButtonElement);
+  const btnGraphModeStop = byId('btnGraphModeStop', HTMLButtonElement);
+  const graphAddNodeFields = byId('adminGraphAddNodeFields');
+  const graphNodeType = byId('adminGraphNodeType', HTMLSelectElement);
+  const graphNodeCode = byId('adminGraphNodeCode', HTMLInputElement);
+  const graphNodeName = byId('adminGraphNodeName', HTMLInputElement);
+  const graphToolHint = byId('adminGraphToolHint');
+
+  const campusForm = byId('adminCampusForm', HTMLFormElement);
+  const campusShort = byId('adminCampusShort', HTMLInputElement);
+  const campusSlug = byId('adminCampusSlug', HTMLInputElement);
+  const campusName = byId('adminCampusName', HTMLInputElement);
+  const campusMapFile = byId('adminCampusMapFile', HTMLInputElement);
+  const campusMapPreview = byId('adminCampusMapPreview', HTMLImageElement);
+  const campusMapHint = byId('adminCampusMapHint');
+  const campusUrl = byId('adminCampusUrl', HTMLInputElement);
+  const campusWidth = byId('adminCampusWidth', HTMLInputElement);
+  const campusHeight = byId('adminCampusHeight', HTMLInputElement);
+  const campusScale = byId('adminCampusScale', HTMLInputElement);
+  const btnSaveCampus = byId('btnAdminSaveCampus', HTMLButtonElement);
+  const campusSwitchWrap = byId('adminCampusSwitchWrap');
+  const campusSwitchMsg = byId('adminCampusSwitchMsg');
+  const btnSwitchCreatedCampus = byId('btnAdminSwitchCreatedCampus', HTMLButtonElement);
+
   /* ---------- Utilidades UI ---------- */
   function showFeedback(message: string, tone: 'ok' | 'error' | 'info' = 'ok'): void {
     if (feedbackTimer !== null) window.clearTimeout(feedbackTimer);
@@ -168,30 +258,153 @@ export function createAdminPanel(
     return dataset.profiles.find((p) => p.nodeId === nodeId);
   }
 
-  function syncCanvasOverlay(): void {
-    if (!openState || !session) {
-      callbacks.onCanvasOverlayChange?.({ gpsPoints: [], focusNodeId: null });
+  function buildGraphBanner(): string | null {
+    if (!openState || !session || activeTab !== 'network' || graphToolMode === 'none') return null;
+    if (graphToolMode === 'add-node') {
+      const label =
+        graphNodeType.value === 'edificio'
+          ? 'Edificio'
+          : graphNodeType.value === 'acceso'
+            ? 'Acceso peatonal'
+            : 'Cruce peatonal';
+      return `Modo + Nodo (${label}): toca el mapa para colocar el nodo.`;
+    }
+    if (graphToolMode === 'connect') {
+      if (connectFromNodeId) {
+        const fromNode = dataset.graph.nodes.find((n) => n.id === connectFromNodeId);
+        return `Origen A: ${fromNode?.nombre || connectFromNodeId} · Toca el Nodo B para conectar.`;
+      }
+      return 'Modo Conectar: toca el Nodo A (origen del tramo) en el mapa.';
+    }
+    if (pendingDeleteNodeId) {
+      return 'Toca el mismo nodo resaltado otra vez para confirmar eliminación.';
+    }
+    if (pendingDeleteEdgeKey) {
+      return 'Toca el mismo tramo resaltado en rosa otra vez para confirmar eliminación.';
+    }
+    return 'Modo Eliminar: toca un nodo o tramo del grafo para seleccionarlo.';
+  }
+
+  function syncBackdropForGraphTool(): void {
+    if (!openState) return;
+    const isDesktop = window.innerWidth >= 1024;
+    if (activeTab === 'network' && graphToolMode !== 'none') {
+      if (isDesktop) {
+        panel.classList.remove('translate-x-full', 'opacity-0', 'pointer-events-none');
+        backdrop.classList.add('hidden');
+      } else {
+        panel.classList.add('translate-x-full', 'opacity-0', 'pointer-events-none');
+        backdrop.classList.add('hidden');
+      }
       return;
     }
-    if (activeTab === 'gps') {
-      callbacks.onCanvasOverlayChange?.({ gpsPoints: adminGpsPoints, focusNodeId: null });
-    } else if (activeTab === 'buildings') {
-      callbacks.onCanvasOverlayChange?.({ gpsPoints: [], focusNodeId: nodeSelect.value || null });
+    panel.classList.remove('translate-x-full', 'opacity-0', 'pointer-events-none');
+    backdrop.classList.remove('hidden');
+  }
+
+  function clearPendingGraphDelete(): void {
+    pendingDeleteNodeId = null;
+    pendingDeleteEdgeKey = null;
+    if (pendingGraphDeleteTimer !== null) {
+      window.clearTimeout(pendingGraphDeleteTimer);
+      pendingGraphDeleteTimer = null;
+    }
+  }
+
+  function syncCanvasOverlay(): void {
+    if (!openState || !session) {
+      callbacks.onCanvasOverlayChange?.({
+        gpsPoints: [],
+        focusNodeId: null,
+        networkEdit: false,
+        connectFromNodeId: null,
+        pendingDeleteNodeId: null,
+        pendingDeleteEdgeKey: null,
+        graphToolMode: 'none',
+        graphToolBanner: null,
+      });
+      return;
+    }
+
+    const isNetwork = activeTab === 'network';
+    callbacks.onCanvasOverlayChange?.({
+      gpsPoints: activeTab === 'gps' ? adminGpsPoints : [],
+      focusNodeId: activeTab === 'buildings' ? nodeSelect.value || null : null,
+      networkEdit: isNetwork,
+      connectFromNodeId: isNetwork ? connectFromNodeId : null,
+      pendingDeleteNodeId: isNetwork ? pendingDeleteNodeId : null,
+      pendingDeleteEdgeKey: isNetwork ? pendingDeleteEdgeKey : null,
+      graphToolMode: isNetwork ? graphToolMode : 'none',
+      graphToolBanner: buildGraphBanner(),
+    });
+  }
+
+  function renderNetworkTab(): void {
+    const health = analyzeGraphTopology(dataset.graph);
+    topoSummary.textContent = `${health.nodeCount} nodos (${health.buildingCount} edif./accesos) · ${health.edgeCount} tramos · ${health.connectedComponents} comp.`;
+
+    if (health.isolatedNodeIds.length > 0) {
+      topoAlertText.textContent = `${health.isolatedNodeIds.length} nodo(s) aislado(s) sin conexión.`;
+      topoAlert.classList.remove('hidden');
     } else {
-      callbacks.onCanvasOverlayChange?.({ gpsPoints: [], focusNodeId: null });
+      topoAlert.classList.add('hidden');
+    }
+
+    const modeStyle = (active: boolean, danger = false): string => {
+      if (active) {
+        return danger
+          ? 'py-1.5 px-2 rounded-lg bg-rose-600 text-white border border-rose-300 text-[11px] font-bold cursor-pointer transition-colors'
+          : 'py-1.5 px-2 rounded-lg bg-azul text-white border border-sky-300 text-[11px] font-bold cursor-pointer transition-colors';
+      }
+      return danger
+        ? 'py-1.5 px-2 rounded-lg bg-black/60 hover:bg-rose-900/70 border border-gris/60 text-[11px] font-semibold text-slate-200 cursor-pointer transition-colors'
+        : 'py-1.5 px-2 rounded-lg bg-black/60 hover:bg-azul/60 border border-gris/60 text-[11px] font-semibold text-slate-200 cursor-pointer transition-colors';
+    };
+
+    btnGraphModeAddNode.className = modeStyle(graphToolMode === 'add-node');
+    btnGraphModeConnect.className = modeStyle(graphToolMode === 'connect');
+    btnGraphModeDelete.className = modeStyle(graphToolMode === 'delete', true);
+    btnGraphModeStop.classList.toggle('hidden', graphToolMode === 'none');
+    graphAddNodeFields.classList.toggle('hidden', graphToolMode !== 'add-node');
+
+    graphToolHint.textContent =
+      buildGraphBanner() ??
+      'Elige un modo para agregar nodos, unir pasillos o eliminar elementos directamente tocando el mapa.';
+  }
+
+  function setGraphToolMode(nextMode: GraphToolMode): void {
+    graphToolMode = graphToolMode === nextMode ? 'none' : nextMode;
+    connectFromNodeId = null;
+    clearPendingGraphDelete();
+    syncBackdropForGraphTool();
+    renderNetworkTab();
+    syncCanvasOverlay();
+  }
+
+  function resetGraphToolState(): void {
+    graphToolMode = 'none';
+    connectFromNodeId = null;
+    clearPendingGraphDelete();
+    if (openState) {
+      syncBackdropForGraphTool();
     }
   }
 
   function setTab(tab: AdminTab): void {
+    if (tab !== 'network' && graphToolMode !== 'none') {
+      resetGraphToolState();
+    }
     activeTab = tab;
     (Object.keys(tabButtons) as AdminTab[]).forEach((key) => {
       const isSelected = key === tab;
       tabSections[key].classList.toggle('hidden', !isSelected);
       tabButtons[key].className = isSelected
-        ? 'flex-1 py-2 px-2 rounded-lg bg-azul text-white border border-azul-claro/60 text-xs font-semibold cursor-pointer transition-colors'
-        : 'flex-1 py-2 px-2 rounded-lg bg-gris-oscuro/70 hover:bg-gris-oscuro text-gris-claro hover:text-white border border-gris/40 text-xs font-medium cursor-pointer transition-colors';
+        ? 'py-2 px-1.5 rounded-lg bg-azul text-white border border-azul-claro/60 text-[11px] font-semibold cursor-pointer transition-colors truncate'
+        : 'py-2 px-1.5 rounded-lg bg-gris-oscuro/70 hover:bg-gris-oscuro text-gris-claro hover:text-white border border-gris/40 text-[11px] font-medium cursor-pointer transition-colors truncate';
       tabButtons[key].setAttribute('aria-selected', String(isSelected));
     });
+    if (tab === 'network') renderNetworkTab();
+    syncBackdropForGraphTool();
     syncCanvasOverlay();
   }
 
@@ -216,7 +429,7 @@ export function createAdminPanel(
 
   async function refreshAdminCatalog(): Promise<void> {
     if (!session) return;
-    const res = await AdminService.fetchAdminCatalog();
+    const res = await AdminService.fetchAdminCatalog(dataset.campus.id);
     if (!res.ok) {
       showFeedback(res.error, 'error');
       return;
@@ -305,7 +518,7 @@ export function createAdminPanel(
       btnToggle.textContent = office.activa ? 'Activa' : 'Inactiva';
       btnToggle.addEventListener('click', () => {
         void (async () => {
-          const res = await AdminService.toggleOfficeActive(office.id, !office.activa);
+          const res = await AdminService.toggleOfficeActive(dataset.campus.id, office.id, !office.activa);
           if (!res.ok) return showFeedback(res.error, 'error');
           showFeedback(`Oficina "${office.nombre}" ${!office.activa ? 'activada' : 'desactivada'}.`);
           await callbacks.onDataMutated();
@@ -353,7 +566,7 @@ export function createAdminPanel(
       relocSelect.addEventListener('change', () => {
         const nextNodeId = relocSelect.value || null;
         void (async () => {
-          const res = await AdminService.relocateOffice(office.id, nextNodeId);
+          const res = await AdminService.relocateOffice(dataset.campus.id, office.id, nextNodeId);
           if (!res.ok) {
             relocSelect.value = office.nodeId ?? '';
             return showFeedback(res.error, 'error');
@@ -453,7 +666,7 @@ export function createAdminPanel(
 
   function renderGpsRmsDiagnostic(): void {
     const activeCount = adminGpsPoints.filter((p) => p.activo).length;
-    const transform = fitAffineTransform(adminGpsPoints, { metersPerPixel: METERS_PER_PIXEL });
+    const transform = fitAffineTransform(adminGpsPoints, { metersPerPixel: dataset.campus.metersPerPixel });
 
     if (transform) {
       rmsStatusEl.textContent = `Calibración válida (${activeCount} puntos activos)`;
@@ -515,7 +728,7 @@ export function createAdminPanel(
       btnAct.textContent = pt.activo ? 'Activo' : 'Inactivo';
       btnAct.addEventListener('click', () => {
         void (async () => {
-          const res = await AdminService.toggleGpsPointActive(pt.id, !pt.activo);
+          const res = await AdminService.toggleGpsPointActive(dataset.campus.id, pt.id, !pt.activo);
           if (!res.ok) return showFeedback(res.error, 'error');
           showFeedback(`Punto "${pt.etiqueta}" ${!pt.activo ? 'activado' : 'desactivado'}.`);
           await callbacks.onDataMutated();
@@ -551,7 +764,7 @@ export function createAdminPanel(
         pendingDeleteGpsId = null;
         if (pendingDeleteTimer !== null) window.clearTimeout(pendingDeleteTimer);
         void (async () => {
-          const res = await AdminService.deleteGpsPoint(pt.id);
+          const res = await AdminService.deleteGpsPoint(dataset.campus.id, pt.id);
           if (!res.ok) return showFeedback(res.error, 'error');
           if (editingGpsId === pt.id) resetGpsForm();
           showFeedback(`Punto "${pt.etiqueta}" eliminado.`);
@@ -573,10 +786,12 @@ export function createAdminPanel(
   }
 
   function renderAllTabs(): void {
+    panelTitle.textContent = `Panel Administrativo · ${dataset.campus.nombreCorto}`;
     fillOfficeNodeSelect();
     renderOfficesList();
     fillNodeSelect();
     renderGpsTab();
+    renderNetworkTab();
   }
 
   /* ---------- Eventos ---------- */
@@ -586,11 +801,13 @@ export function createAdminPanel(
     backdrop.classList.remove('hidden');
     panel.setAttribute('aria-hidden', 'false');
     syncAuthUi();
+    syncBackdropForGraphTool();
     if (session) void refreshAdminCatalog();
   }
 
   function close(): void {
     if (!openState) return;
+    resetGraphToolState();
     openState = false;
     panel.classList.add('translate-x-full', 'opacity-0', 'pointer-events-none');
     backdrop.classList.add('hidden');
@@ -641,6 +858,52 @@ export function createAdminPanel(
   officeFilter.addEventListener('input', renderOfficesList);
   btnNewOffice.addEventListener('click', () => openOfficeForm());
   btnCancelOffice.addEventListener('click', closeOfficeForm);
+
+  btnAiOffice.addEventListener('click', () => {
+    const nombre = officeName.value.trim();
+    if (!nombre) {
+      showFeedback('Escribe primero el nombre de la oficina para generar sugerencias.', 'info');
+      officeName.focus();
+      return;
+    }
+    btnAiOffice.disabled = true;
+    const prevText = lblAiOffice.textContent;
+    lblAiOffice.textContent = 'Generando con IA…';
+
+    void (async () => {
+      try {
+        const currentSession = await AdminService.getAdminSession();
+        if (!currentSession?.access_token) {
+          showFeedback('Sesión expirada. Inicia sesión nuevamente.', 'error');
+          return;
+        }
+        const selectedBuilding = getBuildings().find((b) => b.id === officeNode.value)?.nombre ?? null;
+        const currentTramites = parseCsv(officeTramites.value);
+        const res = await enrichOfficeWithAi(
+          { nombre, edificio: selectedBuilding, tramitesActuales: currentTramites },
+          currentSession.access_token,
+        );
+        if (!res.ok) {
+          showFeedback(res.error, 'info');
+          return;
+        }
+
+        const mergedKeywords = mergeUniqueTerms(parseCsv(officeKeywords.value), res.data.keywords);
+        officeKeywords.value = mergedKeywords.join(', ');
+
+        if (currentTramites.length === 0 && res.data.tramitesSugeridos.length > 0) {
+          officeTramites.value = res.data.tramitesSugeridos.join(', ');
+        }
+        if (!officeFloor.value.trim() && res.data.ubicacionSugerida) {
+          officeFloor.value = res.data.ubicacionSugerida;
+        }
+        showFeedback('Sugerencias IA aplicadas. Revisa los campos y pulsa "Guardar oficina".', 'info');
+      } finally {
+        btnAiOffice.disabled = false;
+        lblAiOffice.textContent = prevText;
+      }
+    })();
+  });
   officeForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const payload = {
@@ -654,8 +917,8 @@ export function createAdminPanel(
     };
     void (async () => {
       const res = editingOfficeId
-        ? await AdminService.updateOffice(editingOfficeId, payload)
-        : await AdminService.createOffice(payload);
+        ? await AdminService.updateOffice(dataset.campus.id, editingOfficeId, payload)
+        : await AdminService.createOffice(dataset.campus.id, payload);
       if (!res.ok) return showFeedback(res.error, 'error');
       closeOfficeForm();
       showFeedback(`Oficina "${res.data.nombre}" guardada.`);
@@ -678,6 +941,52 @@ export function createAdminPanel(
     callbacks.onRequestMapPick('node', `Toca en el plano la nueva posición para "${node.nombre || node.id}"`);
   });
 
+  btnAiBuilding.addEventListener('click', () => {
+    const node = dataset.graph.nodes.find((n) => n.id === nodeSelect.value);
+    const nombre = nodeName.value.trim();
+    if (!node || node.tipo !== 'edificio' || !nombre) {
+      showFeedback('Selecciona un edificio con nombre para redactar su ficha.', 'info');
+      return;
+    }
+    btnAiBuilding.disabled = true;
+    const prevText = lblAiBuilding.textContent;
+    lblAiBuilding.textContent = 'Redactando con IA…';
+
+    void (async () => {
+      try {
+        const currentSession = await AdminService.getAdminSession();
+        if (!currentSession?.access_token) {
+          showFeedback('Sesión expirada. Inicia sesión nuevamente.', 'error');
+          return;
+        }
+        const oficinasAsociadas = adminOffices
+          .filter((o) => o.nodeId === node.id)
+          .map((o) => o.nombre);
+
+        const res = await enrichBuildingWithAi(
+          { nombre, codigo: nodeCode.value.trim() || null, oficinasAsociadas },
+          currentSession.access_token,
+        );
+        if (!res.ok) {
+          showFeedback(res.error, 'info');
+          return;
+        }
+
+        if (res.data.descripcion) {
+          profileDesc.value = res.data.descripcion;
+        }
+        if (res.data.tags.length > 0) {
+          const mergedTags = mergeUniqueTerms(parseCsv(profileTags.value), res.data.tags);
+          profileTags.value = mergedTags.join(', ');
+        }
+        showFeedback('Ficha redactada con IA. Revísala y pulsa "Guardar cambios del edificio".', 'info');
+      } finally {
+        btnAiBuilding.disabled = false;
+        lblAiBuilding.textContent = prevText;
+      }
+    })();
+  });
+
   btnUploadPhoto.addEventListener('click', () => {
     const node = dataset.graph.nodes.find((n) => n.id === nodeSelect.value);
     const file = profileFile.files?.[0];
@@ -692,7 +1001,7 @@ export function createAdminPanel(
     btnUploadPhoto.disabled = true;
     photoHint.textContent = 'Optimizando y subiendo fotografía a Supabase Storage…';
     void (async () => {
-      const res = await AdminService.uploadBuildingImage(node.id, file);
+      const res = await AdminService.uploadBuildingImage(dataset.campus.id, node.id, file);
       btnUploadPhoto.disabled = false;
       if (!res.ok) {
         photoHint.textContent = res.error;
@@ -721,7 +1030,7 @@ export function createAdminPanel(
     }
 
     void (async () => {
-      const res = await AdminService.updateNodeAndProfile({
+      const res = await AdminService.updateNodeAndProfile(dataset.campus.id, {
         id: node.id,
         tipo: node.tipo,
         nombre: nodeName.value,
@@ -776,7 +1085,7 @@ export function createAdminPanel(
   gpsForm.addEventListener('submit', (e) => {
     e.preventDefault();
     void (async () => {
-      const res = await AdminService.upsertGpsPoint({
+      const res = await AdminService.upsertGpsPoint(dataset.campus.id, {
         id: editingGpsId ?? undefined,
         etiqueta: gpsLabel.value,
         lat: Number.parseFloat(gpsLat.value),
@@ -792,6 +1101,280 @@ export function createAdminPanel(
       await refreshAdminCatalog();
     })();
   });
+
+  // Tab 4 events: Graph Builder y Alta de Campus
+  btnGraphModeAddNode.addEventListener('click', () => setGraphToolMode('add-node'));
+  btnGraphModeConnect.addEventListener('click', () => setGraphToolMode('connect'));
+  btnGraphModeDelete.addEventListener('click', () => setGraphToolMode('delete'));
+  btnGraphModeStop.addEventListener('click', () => {
+    resetGraphToolState();
+    renderNetworkTab();
+    syncCanvasOverlay();
+  });
+
+  graphNodeType.addEventListener('change', () => {
+    renderNetworkTab();
+    syncCanvasOverlay();
+  });
+
+  btnFocusIsolated.addEventListener('click', () => {
+    const health = analyzeGraphTopology(dataset.graph);
+    const first = health.isolatedNodeIds[0];
+    if (first) {
+      callbacks.onFocusNode(first);
+      showFeedback(`Enfocando nodo aislado (${first}). Conéctalo para integrarlo al grafo.`, 'info');
+    }
+  });
+
+  btnRecalcWeights.addEventListener('click', () => {
+    btnRecalcWeights.disabled = true;
+    void (async () => {
+      const res = await AdminService.recalculateCampusEdgeWeights(dataset.campus.id);
+      btnRecalcWeights.disabled = false;
+      if (!res.ok) return showFeedback(res.error, 'error');
+      if (res.data.updated > 0) {
+        await callbacks.onDataMutated();
+      }
+      showFeedback(`Pesos verificados: ${res.data.updated} de ${res.data.total} tramos actualizados.`);
+    })();
+  });
+
+  campusSlug.addEventListener('input', () => {
+    campusSlugEditedManually = campusSlug.value.trim().length > 0;
+  });
+
+  campusShort.addEventListener('input', () => {
+    if (!campusSlugEditedManually) {
+      campusSlug.value = sanitizeCampusSlug(campusShort.value.replace(/\s+/g, '-')) ?? '';
+    }
+  });
+
+  campusMapFile.addEventListener('change', () => {
+    const file = campusMapFile.files?.[0];
+    if (campusMapPreviewObjectUrl) {
+      URL.revokeObjectURL(campusMapPreviewObjectUrl);
+      campusMapPreviewObjectUrl = null;
+    }
+    if (!file) {
+      campusMapPreview.classList.add('hidden');
+      campusMapHint.textContent = '';
+      return;
+    }
+    campusMapPreviewObjectUrl = URL.createObjectURL(file);
+    campusMapPreview.src = campusMapPreviewObjectUrl;
+    campusMapPreview.classList.remove('hidden');
+    campusMapHint.textContent = 'Detectando dimensiones naturales del plano…';
+    void AdminService.detectImageDimensions(file).then((dims) => {
+      if (!dims) {
+        campusMapHint.textContent = 'No se pudieron leer las dimensiones; ingrésalas manualmente.';
+        return;
+      }
+      campusWidth.value = String(dims.width);
+      campusHeight.value = String(dims.height);
+      campusMapHint.textContent = `Resolución detectada: ${dims.width} × ${dims.height} px.`;
+    });
+  });
+
+  campusForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const slugValue = sanitizeCampusSlug(campusSlug.value);
+    if (!slugValue) {
+      showFeedback('El slug es inválido. Usa minúsculas, números y guiones (ej. itvh).', 'error');
+      return;
+    }
+
+    btnSaveCampus.disabled = true;
+    btnSaveCampus.textContent = 'Guardando campus…';
+    campusSwitchWrap.classList.add('hidden');
+
+    void (async () => {
+      let resolvedUrl = campusUrl.value.trim();
+      let resolvedWidth = Number.parseInt(campusWidth.value, 10);
+      let resolvedHeight = Number.parseInt(campusHeight.value, 10);
+
+      const file = campusMapFile.files?.[0];
+      if (file) {
+        btnSaveCampus.textContent = 'Subiendo plano arquitectónico…';
+        const uploadRes = await AdminService.uploadCampusMapImage(slugValue, file);
+        if (!uploadRes.ok) {
+          btnSaveCampus.disabled = false;
+          btnSaveCampus.textContent = 'Guardar campus';
+          return showFeedback(uploadRes.error, 'error');
+        }
+        resolvedUrl = uploadRes.data.publicUrl;
+        resolvedWidth = uploadRes.data.width;
+        resolvedHeight = uploadRes.data.height;
+        campusUrl.value = resolvedUrl;
+        campusWidth.value = String(resolvedWidth);
+        campusHeight.value = String(resolvedHeight);
+      }
+
+      const saveRes = await AdminService.createOrUpdateCampus({
+        slug: slugValue,
+        nombre: campusName.value,
+        nombreCorto: campusShort.value,
+        planoUrl: resolvedUrl,
+        boundsWidth: resolvedWidth,
+        boundsHeight: resolvedHeight,
+        metersPerPixel: Number.parseFloat(campusScale.value),
+        activo: true,
+      });
+
+      btnSaveCampus.disabled = false;
+      btnSaveCampus.textContent = 'Guardar campus';
+
+      if (!saveRes.ok) return showFeedback(saveRes.error, 'error');
+
+      lastCreatedCampusSlug = saveRes.data.slug;
+      campusMapFile.value = '';
+      campusSwitchMsg.textContent = `Plantel "${saveRes.data.nombreCorto}" guardado (${saveRes.data.slug}).`;
+      campusSwitchWrap.classList.remove('hidden');
+      showFeedback(`Campus "${saveRes.data.nombreCorto}" registrado correctamente.`);
+      await callbacks.onDataMutated();
+    })();
+  });
+
+  btnSwitchCreatedCampus.addEventListener('click', () => {
+    if (!lastCreatedCampusSlug) return;
+    window.location.assign(buildCampusUrl(lastCreatedCampusSlug, '#admin'));
+  });
+
+  function handleGraphCanvasTap(payload: GraphCanvasTapPayload): void {
+    if (!openState || !session || activeTab !== 'network' || graphToolMode === 'none' || graphBusy) return;
+
+    if (graphToolMode === 'add-node') {
+      graphBusy = true;
+      const tipo = graphNodeType.value as GraphNodeCreateTipo;
+      void (async () => {
+        const res = await AdminService.createGraphNode({
+          campusId: dataset.campus.id,
+          nombre: graphNodeName.value,
+          tipo,
+          codigo: graphNodeCode.value || null,
+          x: payload.x,
+          y: payload.y,
+        });
+        graphBusy = false;
+        if (!res.ok) return showFeedback(res.error, 'error');
+        if (tipo !== 'cruce') {
+          graphNodeName.value = '';
+          graphNodeCode.value = '';
+        }
+        await callbacks.onDataMutated();
+        showFeedback(
+          `Nodo "${res.data.nombre || res.data.id}" creado en (${Math.round(res.data.x)}, ${Math.round(res.data.y)}).`,
+        );
+      })();
+      return;
+    }
+
+    if (graphToolMode === 'connect') {
+      const targetNode = payload.node;
+      if (!targetNode) {
+        showFeedback('Toca un nodo existente (edificio, acceso o cruce) para conectar.', 'info');
+        return;
+      }
+      if (!connectFromNodeId) {
+        connectFromNodeId = targetNode.id;
+        renderNetworkTab();
+        syncCanvasOverlay();
+        return;
+      }
+      if (connectFromNodeId === targetNode.id) {
+        connectFromNodeId = null;
+        renderNetworkTab();
+        syncCanvasOverlay();
+        return;
+      }
+
+      const fromId = connectFromNodeId;
+      graphBusy = true;
+      void (async () => {
+        const res = await AdminService.createGraphEdge(dataset.campus.id, fromId, targetNode.id, true);
+        graphBusy = false;
+        connectFromNodeId = null;
+        if (!res.ok) {
+          renderNetworkTab();
+          syncCanvasOverlay();
+          return showFeedback(res.error, 'error');
+        }
+        await callbacks.onDataMutated();
+        renderNetworkTab();
+        syncCanvasOverlay();
+        showFeedback(`Tramo conectado (${res.data.peso ?? 0} px).`);
+      })();
+      return;
+    }
+
+    if (graphToolMode === 'delete') {
+      if (payload.node) {
+        const tappedNode = payload.node;
+        if (pendingDeleteNodeId !== tappedNode.id) {
+          clearPendingGraphDelete();
+          pendingDeleteNodeId = tappedNode.id;
+          pendingGraphDeleteTimer = window.setTimeout(() => {
+            clearPendingGraphDelete();
+            renderNetworkTab();
+            syncCanvasOverlay();
+          }, 5000);
+          renderNetworkTab();
+          syncCanvasOverlay();
+          return;
+        }
+
+        clearPendingGraphDelete();
+        graphBusy = true;
+        void (async () => {
+          const res = await AdminService.deleteGraphNode(dataset.campus.id, tappedNode.id);
+          graphBusy = false;
+          if (!res.ok) return showFeedback(res.error, 'error');
+          await callbacks.onDataMutated();
+          renderNetworkTab();
+          syncCanvasOverlay();
+          showFeedback(`Nodo "${tappedNode.nombre || tappedNode.id}" eliminado.`);
+        })();
+        return;
+      }
+
+      if (payload.edge) {
+        const tappedEdge = payload.edge;
+        const key = tappedEdge.id ?? `${tappedEdge.from}>${tappedEdge.to}`;
+        if (pendingDeleteEdgeKey !== key) {
+          clearPendingGraphDelete();
+          pendingDeleteEdgeKey = key;
+          pendingGraphDeleteTimer = window.setTimeout(() => {
+            clearPendingGraphDelete();
+            renderNetworkTab();
+            syncCanvasOverlay();
+          }, 5000);
+          renderNetworkTab();
+          syncCanvasOverlay();
+          return;
+        }
+
+        clearPendingGraphDelete();
+        graphBusy = true;
+        void (async () => {
+          const res = await AdminService.deleteGraphEdge(dataset.campus.id, tappedEdge.id, {
+            from: tappedEdge.from,
+            to: tappedEdge.to,
+          });
+          graphBusy = false;
+          if (!res.ok) return showFeedback(res.error, 'error');
+          await callbacks.onDataMutated();
+          renderNetworkTab();
+          syncCanvasOverlay();
+          showFeedback('Tramo eliminado del grafo.');
+        })();
+        return;
+      }
+
+      clearPendingGraphDelete();
+      renderNetworkTab();
+      syncCanvasOverlay();
+      showFeedback('Toca directamente un nodo o una línea de tramo para eliminarlo.', 'info');
+    }
+  }
 
   /* ---------- Suscripción de sesión ---------- */
   const unsubscribeAuth = AdminService.onAuthStateChange((nextSession) => {
@@ -818,6 +1401,7 @@ export function createAdminPanel(
     isOpen: () => openState,
     setDataset(nextDataset: CampusDataset): void {
       dataset = nextDataset;
+      panelTitle.textContent = `Panel Administrativo · ${dataset.campus.nombreCorto}`;
       if (!session) {
         adminOffices = nextDataset.offices;
         adminGpsPoints = nextDataset.gpsCalibrationPoints;
@@ -825,6 +1409,8 @@ export function createAdminPanel(
       if (openState && session) {
         fillOfficeNodeSelect();
         fillNodeSelect();
+        renderNetworkTab();
+        syncCanvasOverlay();
       }
     },
     receiveMapPick(kind: AdminPickKind, x: number, y: number): void {
@@ -846,10 +1432,18 @@ export function createAdminPanel(
         showFeedback(`Punto en plano capturado: (${rx}, ${ry}). Ahora lee el GPS y guarda.`, 'info');
       }
     },
+    handleGraphCanvasTap,
+    cancelGraphTool(): void {
+      resetGraphToolState();
+      renderNetworkTab();
+      syncCanvasOverlay();
+    },
     destroy(): void {
       unsubscribeAuth();
       if (feedbackTimer !== null) window.clearTimeout(feedbackTimer);
       if (pendingDeleteTimer !== null) window.clearTimeout(pendingDeleteTimer);
+      if (pendingGraphDeleteTimer !== null) window.clearTimeout(pendingGraphDeleteTimer);
+      if (campusMapPreviewObjectUrl) URL.revokeObjectURL(campusMapPreviewObjectUrl);
     },
   };
 }

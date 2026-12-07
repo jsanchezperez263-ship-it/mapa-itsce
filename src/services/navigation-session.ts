@@ -28,7 +28,7 @@ export interface NavigationSessionOptions {
  * proyección sobre polilínea, avance automático de pasos, detección de llegada y desvío con cooldown.
  */
 export class NavigationSession {
-  private readonly metersPerPixel: number;
+  private metersPerPixel: number;
   private readonly walkingSpeedMps: number;
   private readonly stepAdvanceMeters: number;
   private readonly arrivalMeters: number;
@@ -54,6 +54,12 @@ export class NavigationSession {
     this.offRouteMeters = opts.offRouteMeters ?? DEFAULT_OFF_ROUTE_METERS;
     this.offRouteCooldownMs = opts.offRouteCooldownMs ?? DEFAULT_OFF_ROUTE_COOLDOWN_MS;
     this.callbacks = opts.callbacks ?? {};
+  }
+
+  setMetersPerPixel(metersPerPixel: number): void {
+    if (Number.isFinite(metersPerPixel) && metersPerPixel > 0) {
+      this.metersPerPixel = metersPerPixel;
+    }
   }
 
   setRoute(pathNodes: readonly CampusNode[], steps: readonly NavigationStep[], preserveCooldown = false): void {

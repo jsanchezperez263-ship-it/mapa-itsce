@@ -6,17 +6,15 @@ import {
   ALTERNATIVE_ROUTES_K,
   HIT_RADIUS_MOUSE_PX,
   HIT_RADIUS_TOUCH_PX,
-  MAP_IMAGE_URL,
-  MAP_WORLD_SIZE,
   MAX_ZOOM,
-  METERS_PER_PIXEL,
   ROUTE_COLORS,
   WALKING_SPEED_MPS,
 } from './config';
 import { MapRenderer } from './engine/map-renderer';
 import { ViewportController } from './engine/viewport-controller';
+import { buildCampusUrl, resolveActiveCampusSlug } from './lib/campus-resolver';
 import { findNearestGraphAnchor } from './lib/geo-transform';
-import { buildIndex, planRoutes, type GraphIndex, type MetricsConfig } from './lib/graph';
+import { buildIndex, planRoutes, type GraphIndex } from './lib/graph';
 import { createSearchIndex, type CampusSearchIndex } from './lib/search-index';
 import { buildTurnByTurnSteps, roundDisplayMeters } from './lib/turn-by-turn';
 import { CampusRepository } from './services/campus-repository';
@@ -24,8 +22,8 @@ import { GpsTracker, type GpsTrackerSnapshot } from './services/gps-tracker';
 import { NavigationSession } from './services/navigation-session';
 import { registerPwaServiceWorker } from './services/pwa';
 import { VoiceNavigator } from './services/voice-navigator';
-import type { BuildingProfile, CampusDataSource, CampusDataset, CampusNode, GraphAnchor, Route } from './types/map';
-import { createAdminPanel, type AdminPickKind } from './ui/admin-panel';
+import type { BuildingProfile, CampusConfig, CampusDataSource, CampusDataset, CampusNode, GraphAnchor, Route } from './types/map';
+import { createAdminPanel, type AdminPickKind, type GraphToolMode } from './ui/admin-panel';
 import { createAiAssistantModal } from './ui/ai-assistant-modal';
 import { createBuildingDrawer } from './ui/building-drawer';
 import { byId } from './ui/dom';
@@ -39,8 +37,12 @@ const SIM_DEFAULT_X = 915;
 const SIM_DEFAULT_Y = 815;
 
 /* ---------- Datos activos (arranque inmediato con dataset base + hidratación híbrida) ---------- */
-const METRICS: MetricsConfig = { metersPerPixel: METERS_PER_PIXEL, walkingSpeedMps: WALKING_SPEED_MPS };
+const activeCampusSlug = resolveActiveCampusSlug();
 let dataset: CampusDataset = CampusRepository.buildLocalDataset();
+const METRICS: { metersPerPixel: number; walkingSpeedMps: number } = {
+  metersPerPixel: dataset.campus.metersPerPixel,
+  walkingSpeedMps: WALKING_SPEED_MPS,
+};
 let index: GraphIndex = buildIndex(dataset.graph);
 let buildings: CampusNode[] = dataset.graph.nodes.filter((n) => n.tipo === 'edificio');
 let profilesByNode = new Map<string, BuildingProfile>(dataset.profiles.map((p) => [p.nodeId, p]));
@@ -59,6 +61,9 @@ const ui = {
   tooltipTitle: byId('tooltipTitle'),
   tooltipSub: byId('tooltipSub'),
   coordBox: byId('coordBox'),
+  headerTitleShort: byId('headerTitleShort'),
+  headerTitleLong: byId('headerTitleLong'),
+  campusSwitcher: byId('campusSwitcher', HTMLSelectElement),
   sourceDot: byId('dataSourceDot'),
   sourceText: byId('dataSourceText'),
   btnMyLocation: byId('btnMiUbicacion', HTMLButtonElement),
@@ -103,8 +108,8 @@ function setPlannerOpen(open: boolean): void {
 
 /* ---------- Motor ---------- */
 const viewport = new ViewportController(ui.canvas, {
-  worldWidth: MAP_WORLD_SIZE.width,
-  worldHeight: MAP_WORLD_SIZE.height,
+  worldWidth: dataset.campus.boundsWidth,
+  worldHeight: dataset.campus.boundsHeight,
   maxZoom: MAX_ZOOM,
   resolveNode: lookup,
 });
@@ -198,7 +203,7 @@ function syncBannerForState(state: RouteState): void {
 }
 
 const navigationSession = new NavigationSession({
-  metersPerPixel: METERS_PER_PIXEL,
+  metersPerPixel: METRICS.metersPerPixel,
   walkingSpeedMps: WALKING_SPEED_MPS,
   callbacks: {
     onProgress: (progress) => {
@@ -280,7 +285,7 @@ function syncNavigationForRoute(state: RouteState, preserveCooldown: boolean): v
     return;
   }
   const pathNodes = activeRoute.camino.map(lookup).filter((n): n is CampusNode => n !== undefined);
-  const steps = buildTurnByTurnSteps(pathNodes, METERS_PER_PIXEL, buildings);
+  const steps = buildTurnByTurnSteps(pathNodes, METRICS.metersPerPixel, buildings);
   navigationSession.setRoute(pathNodes, steps, preserveCooldown);
 }
 
@@ -545,6 +550,13 @@ byId('btnOpenAiGuide').addEventListener('click', () => {
 
 /* ---------- Panel Administrativo (Supabase Auth + captura en mapa) ---------- */
 let pendingMapPick: AdminPickKind | null = null;
+let activeGraphToolMode: GraphToolMode = 'none';
+
+function showPickBanner(promptLabel: string): void {
+  ui.adminPickText.textContent = promptLabel;
+  ui.adminPickBanner.classList.remove('hidden');
+  ui.adminPickBanner.classList.add('flex');
+}
 
 function hidePickBanner(): void {
   ui.adminPickBanner.classList.add('hidden');
@@ -555,21 +567,24 @@ function startMapPick(kind: AdminPickKind, promptLabel: string): void {
   pendingMapPick = kind;
   buildingDrawer.close();
   setPlannerOpen(false);
-  ui.adminPickText.textContent = promptLabel;
-  ui.adminPickBanner.classList.remove('hidden');
-  ui.adminPickBanner.classList.add('flex');
+  showPickBanner(promptLabel);
 }
 
 function cancelMapPick(): void {
-  if (pendingMapPick === null) return;
-  pendingMapPick = null;
-  hidePickBanner();
-  adminPanel.open();
+  if (pendingMapPick !== null) {
+    pendingMapPick = null;
+    hidePickBanner();
+    adminPanel.open();
+    return;
+  }
+  if (activeGraphToolMode !== 'none') {
+    adminPanel.cancelGraphTool();
+  }
 }
 
 const adminPanel = createAdminPanel(dataset, {
   onDataMutated: async () => {
-    const { data, source } = await CampusRepository.loadCampusData();
+    const { data, source } = await CampusRepository.loadCampusData(dataset.campus.slug);
     applyDataset(data, source);
   },
   onRequestMapPick: (kind, promptLabel) => startMapPick(kind, promptLabel),
@@ -581,15 +596,35 @@ const adminPanel = createAdminPanel(dataset, {
     renderer.update({ selectedId: nodeId });
   },
   onCanvasOverlayChange: (overlay) => {
+    activeGraphToolMode = overlay.graphToolMode;
     renderer.update({
       adminGpsPoints: overlay.gpsPoints,
       adminFocusNodeId: overlay.focusNodeId,
+      adminNetworkEdit: overlay.networkEdit,
+      adminConnectFromId: overlay.connectFromNodeId,
+      adminPendingDeleteNodeId: overlay.pendingDeleteNodeId,
+      adminPendingDeleteEdgeKey: overlay.pendingDeleteEdgeKey,
     });
+    if (pendingMapPick === null) {
+      if (overlay.graphToolMode !== 'none' && overlay.graphToolBanner) {
+        showPickBanner(overlay.graphToolBanner);
+      } else {
+        hidePickBanner();
+      }
+    }
   },
   onClose: () => {
     pendingMapPick = null;
+    activeGraphToolMode = 'none';
     hidePickBanner();
-    renderer.update({ adminGpsPoints: [], adminFocusNodeId: null });
+    renderer.update({
+      adminGpsPoints: [],
+      adminFocusNodeId: null,
+      adminNetworkEdit: false,
+      adminConnectFromId: null,
+      adminPendingDeleteNodeId: null,
+      adminPendingDeleteEdgeKey: null,
+    });
     if (location.hash === '#admin') location.hash = '#mapa';
   },
 });
@@ -654,8 +689,8 @@ function updateGpsUi(snapshot: GpsTrackerSnapshot): void {
 }
 
 const tracker = new GpsTracker({
-  metersPerPixel: METERS_PER_PIXEL,
-  bounds: { width: MAP_WORLD_SIZE.width, height: MAP_WORLD_SIZE.height, marginPx: 120 },
+  metersPerPixel: METRICS.metersPerPixel,
+  bounds: { width: dataset.campus.boundsWidth, height: dataset.campus.boundsHeight, marginPx: 120 },
   onUpdate: (snapshot) => {
     const prevStatus = gpsSnapshot?.status;
     gpsSnapshot = snapshot;
@@ -663,7 +698,7 @@ const tracker = new GpsTracker({
 
     gpsAnchor =
       snapshot.fix && snapshot.fix.isInsideCampus
-        ? findNearestGraphAnchor(snapshot.fix.x, snapshot.fix.y, dataset.graph, METERS_PER_PIXEL)
+        ? findNearestGraphAnchor(snapshot.fix.x, snapshot.fix.y, dataset.graph, METRICS.metersPerPixel)
         : null;
 
     syncGpsOriginOption(gpsAnchor !== null);
@@ -705,11 +740,58 @@ gpsSnapshot = tracker.getSnapshot();
 tracker.setCalibrationPoints(dataset.gpsCalibrationPoints);
 gpsSnapshot = tracker.getSnapshot();
 
+let currentPlanoUrl = '';
+
+function loadMapImage(url: string): void {
+  const targetUrl = url.trim();
+  if (!targetUrl || targetUrl === currentPlanoUrl) return;
+  currentPlanoUrl = targetUrl;
+  const plano = new Image();
+  plano.decoding = 'async';
+  plano.onload = () => {
+    if (currentPlanoUrl === targetUrl) {
+      renderer.setImage(plano);
+    }
+  };
+  plano.onerror = () => {
+    if (currentPlanoUrl === targetUrl) {
+      showError(`No se encontró "${targetUrl}".`);
+    }
+  };
+  plano.src = targetUrl;
+}
+
+function syncCampusHeader(active: CampusConfig, available: readonly CampusConfig[]): void {
+  ui.headerTitleShort.textContent = active.nombreCorto;
+  ui.headerTitleLong.textContent = active.slug === 'itsce' ? 'MAPA TecNM Centla' : `MAPA ${active.nombreCorto}`;
+  document.title = `Mapa Interactivo — ${active.nombre}`;
+
+  ui.campusSwitcher.replaceChildren();
+  if (available.length > 1) {
+    for (const c of available) {
+      const opt = new Option(c.nombreCorto, c.slug);
+      opt.title = c.nombre;
+      ui.campusSwitcher.add(opt);
+    }
+    ui.campusSwitcher.value = active.slug;
+    ui.campusSwitcher.classList.remove('hidden');
+  } else {
+    ui.campusSwitcher.classList.add('hidden');
+  }
+}
+
+ui.campusSwitcher.addEventListener('change', () => {
+  const nextSlug = ui.campusSwitcher.value;
+  if (!nextSlug || nextSlug === dataset.campus.slug) return;
+  window.location.assign(buildCampusUrl(nextSlug, window.location.hash));
+});
+
 function applyDataset(nextData: CampusDataset, source: CampusDataSource): void {
   const savedOrigin = routeState.origin ?? (ui.start.value || null);
   const savedDestination = routeState.destination ?? (ui.end.value || null);
 
   dataset = nextData;
+  METRICS.metersPerPixel = dataset.campus.metersPerPixel;
   index = buildIndex(dataset.graph);
   buildings = dataset.graph.nodes.filter((n) => n.tipo === 'edificio');
   profilesByNode = new Map(dataset.profiles.map((p) => [p.nodeId, p]));
@@ -717,11 +799,19 @@ function applyDataset(nextData: CampusDataset, source: CampusDataSource): void {
   searchBar.setIndex(searchIndex);
   adminPanel.setDataset(dataset);
 
+  viewport.setWorldSize(dataset.campus.boundsWidth, dataset.campus.boundsHeight);
+  navigationSession.setMetersPerPixel(METRICS.metersPerPixel);
   renderer.setGraph({ index, markers: buildings, edges: dataset.graph.edges });
+  tracker.setConfig({
+    metersPerPixel: METRICS.metersPerPixel,
+    bounds: { width: dataset.campus.boundsWidth, height: dataset.campus.boundsHeight, marginPx: 120 },
+  });
   tracker.setCalibrationPoints(dataset.gpsCalibrationPoints);
   if (gpsSnapshot.fix?.isInsideCampus) {
-    gpsAnchor = findNearestGraphAnchor(gpsSnapshot.fix.x, gpsSnapshot.fix.y, dataset.graph, METERS_PER_PIXEL);
+    gpsAnchor = findNearestGraphAnchor(gpsSnapshot.fix.x, gpsSnapshot.fix.y, dataset.graph, METRICS.metersPerPixel);
   }
+  syncCampusHeader(dataset.campus, dataset.availableCampuses);
+  loadMapImage(dataset.campus.planoUrl);
   fillSelects();
   updateSourceBadge(source);
 
@@ -772,19 +862,42 @@ viewport.handlers = {
     const w = viewport.clientToWorld(clientX, clientY);
     ui.coordBox.textContent = `x ${Math.round(w.x)}  y ${Math.round(w.y)}`;
 
-    const node = renderer.findNodeAtScreenPoint(clientX, clientY, HIT_RADIUS_MOUSE_PX);
+    const isGraphEditing = activeGraphToolMode !== 'none';
+    const node = isGraphEditing
+      ? renderer.findAnyNodeAtScreenPoint(clientX, clientY, HIT_RADIUS_MOUSE_PX)
+      : renderer.findNodeAtScreenPoint(clientX, clientY, HIT_RADIUS_MOUSE_PX);
     const id = node?.id ?? null;
     if (id !== hoverId) {
       hoverId = id;
       renderer.update({ hoverId });
     }
+
+    if (isGraphEditing && !node && activeGraphToolMode === 'delete') {
+      const edge = renderer.findEdgeAtScreenPoint(clientX, clientY, HIT_RADIUS_MOUSE_PX);
+      ui.canvas.style.cursor = edge ? 'pointer' : 'crosshair';
+      if (!edge) return hideTooltip();
+      const contenedor = (ui.tooltip.parentElement ?? ui.canvas).getBoundingClientRect();
+      ui.tooltip.style.left = `${clientX - contenedor.left}px`;
+      ui.tooltip.style.top = `${clientY - contenedor.top - 10}px`;
+      ui.tooltipTitle.textContent = `Tramo (${edge.from} ↔ ${edge.to})`;
+      ui.tooltipSub.textContent = 'Clic: seleccionar tramo para eliminar';
+      ui.tooltip.classList.remove('hidden');
+      return;
+    }
+
     ui.canvas.style.cursor = node ? 'pointer' : 'crosshair';
     if (!node) return hideTooltip();
     const contenedor = (ui.tooltip.parentElement ?? ui.canvas).getBoundingClientRect();
     ui.tooltip.style.left = `${clientX - contenedor.left}px`;
     ui.tooltip.style.top = `${clientY - contenedor.top - 10}px`;
-    ui.tooltipTitle.textContent = node.nombre;
-    ui.tooltipSub.textContent = 'Clic: ver ficha y opciones de ruta';
+    ui.tooltipTitle.textContent = node.nombre || node.id;
+    ui.tooltipSub.textContent = isGraphEditing
+      ? node.tipo === 'cruce'
+        ? 'Cruce peatonal (Graph Builder)'
+        : node.codigo === 'ACC'
+          ? 'Acceso peatonal (Graph Builder)'
+          : 'Edificio (Graph Builder)'
+      : 'Clic: ver ficha y opciones de ruta';
     ui.tooltip.classList.remove('hidden');
   },
   onTap: ({ clientX, clientY, pointerType, shiftKey }) => {
@@ -796,6 +909,15 @@ viewport.handlers = {
       hidePickBanner();
       const w = viewport.clientToWorld(clientX, clientY);
       adminPanel.receiveMapPick(kind, w.x, w.y);
+      return;
+    }
+
+    if (activeGraphToolMode !== 'none') {
+      const w = viewport.clientToWorld(clientX, clientY);
+      const radio = pointerType === 'mouse' ? HIT_RADIUS_MOUSE_PX : HIT_RADIUS_TOUCH_PX;
+      const node = renderer.findAnyNodeAtScreenPoint(clientX, clientY, radio, pointerType);
+      const edge = node ? null : renderer.findEdgeAtScreenPoint(clientX, clientY, radio, pointerType);
+      adminPanel.handleGraphCanvasTap({ x: w.x, y: w.y, node, edge });
       return;
     }
 
@@ -927,17 +1049,13 @@ window.addEventListener('beforeunload', () => {
 });
 
 /* ---------- Arranque ---------- */
+syncCampusHeader(dataset.campus, dataset.availableCampuses);
 fillSelects();
 commit(routeState);
 updateSourceBadge('local');
 updateGpsUi(gpsSnapshot);
 renderer.update({ showAllLabels: ui.chkNames.checked });
-
-const plano = new Image();
-plano.decoding = 'async';
-plano.onload = () => renderer.setImage(plano);
-plano.onerror = () => showError(`No se encontró "${MAP_IMAGE_URL}".`);
-plano.src = MAP_IMAGE_URL;
+loadMapImage(dataset.campus.planoUrl);
 
 initScreens(
   () => renderer.resize(),
@@ -952,7 +1070,7 @@ initScreens(
   },
 );
 
-void CampusRepository.loadCampusData().then(({ data, source }) => {
+void CampusRepository.loadCampusData(activeCampusSlug).then(({ data, source }) => {
   if (source !== 'local') applyDataset(data, source);
   else updateSourceBadge(source);
 });
