@@ -107,9 +107,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-Only estricto para llamadas REST/Auth a Supabase (*.supabase.co) o dominios externos:
-  // jamás cachear respuestas mutables encima de CampusRepository / Supabase Auth.
-  if (url.hostname.endsWith('.supabase.co') || url.origin !== self.location.origin) {
+  // Network-Only estricto para endpoints Serverless (/api/*), Supabase REST/Auth o dominios externos:
+  // jamás cachear respuestas dinámicas o de IA encima de CampusRepository / Supabase Auth.
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.hostname.endsWith('.supabase.co') ||
+    url.origin !== self.location.origin
+  ) {
     return;
   }
 

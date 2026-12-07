@@ -202,23 +202,35 @@
           <canvas id="mapCanvas" class="block w-full h-full cursor-crosshair" role="img" aria-label="Plano interactivo del campus ITSCe"></canvas>
         </div>
 
-        <!-- Buscador Flotante + Accesos Rápidos -->
-        <div id="searchContainer" class="absolute top-3 left-3 right-14 lg:top-4 lg:left-4 lg:right-auto lg:w-[25rem] z-20 flex flex-col gap-2">
-          <div class="relative flex items-center bg-gris-fondo/95 backdrop-blur-md border border-gris/70 focus-within:border-azul-claro rounded-xl shadow-2xl">
-            <i data-lucide="search" class="w-4 h-4 text-gris-claro ml-3 shrink-0 pointer-events-none"></i>
-            <input
-              id="searchInput"
-              type="search"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="Buscar trámite, oficina o edificio…"
-              aria-label="Buscar trámite, oficina o edificio"
-              aria-autocomplete="list"
-              aria-controls="searchResultsList"
-              class="w-full bg-transparent px-2.5 py-2.5 text-xs sm:text-sm text-white placeholder:text-gris-claro focus:outline-none"
+        <!-- Buscador Flotante + Botón Guía IA + Accesos Rápidos -->
+        <div id="searchContainer" class="absolute top-3 left-3 right-14 lg:top-4 lg:left-4 lg:right-auto lg:w-[27rem] z-20 flex flex-col gap-2">
+          <div class="flex items-center gap-1.5">
+            <div class="relative flex-1 min-w-0 flex items-center bg-gris-fondo/95 backdrop-blur-md border border-gris/70 focus-within:border-azul-claro rounded-xl shadow-2xl">
+              <i data-lucide="search" class="w-4 h-4 text-gris-claro ml-3 shrink-0 pointer-events-none"></i>
+              <input
+                id="searchInput"
+                type="search"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Buscar trámite, oficina o edificio…"
+                aria-label="Buscar trámite, oficina o edificio"
+                aria-autocomplete="list"
+                aria-controls="searchResultsList"
+                class="w-full bg-transparent px-2.5 py-2.5 text-xs sm:text-sm text-white placeholder:text-gris-claro focus:outline-none"
+              >
+              <button type="button" id="btnClearSearch" aria-label="Limpiar búsqueda" class="hidden p-2 mr-1 text-gris-claro hover:text-white cursor-pointer">
+                <i data-lucide="x" class="w-4 h-4"></i>
+              </button>
+            </div>
+            <button
+              type="button"
+              id="btnOpenAiGuide"
+              title="Preguntar al Guía IA"
+              aria-label="Abrir Guía IA"
+              class="shrink-0 h-10 px-3 rounded-xl bg-gradient-to-r from-azul to-azul-claro hover:from-azul-claro hover:to-sky-500 border border-sky-300/50 text-white text-xs font-bold flex items-center gap-1.5 shadow-xl cursor-pointer transition-all"
             >
-            <button type="button" id="btnClearSearch" aria-label="Limpiar búsqueda" class="hidden p-2 mr-1 text-gris-claro hover:text-white cursor-pointer">
-              <i data-lucide="x" class="w-4 h-4"></i>
+              <i data-lucide="sparkles" class="w-4 h-4 text-amber-300"></i>
+              <span class="hidden sm:inline">Guía IA</span>
             </button>
           </div>
 
@@ -415,6 +427,94 @@
           <span>Salir desde aquí</span>
         </button>
       </div>
+    </section>
+
+    <!-- Modal / Bottom Sheet Guía IA del Campus -->
+    <div id="aiModalBackdrop" class="hidden fixed inset-0 z-40 bg-black/55 backdrop-blur-[2px]"></div>
+    <section
+      id="aiModal"
+      role="dialog"
+      aria-modal="true"
+      aria-hidden="true"
+      aria-labelledby="aiModalTitle"
+      class="fixed inset-x-0 bottom-0 z-50 flex flex-col max-h-[82svh] rounded-t-2xl bg-slate-900 border-t border-slate-700 shadow-2xl translate-y-full opacity-0 pointer-events-none lg:inset-auto lg:top-1/2 lg:left-1/2 lg:-translate-x-1/2 lg:-translate-y-1/2 lg:w-[30rem] lg:max-h-[80svh] lg:rounded-2xl lg:border lg:scale-95 overflow-hidden transition-all duration-200"
+    >
+      <!-- Cabecera fija -->
+      <div class="shrink-0 px-4 py-3 border-b border-slate-800 bg-slate-900 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-8 h-8 rounded-xl bg-azul-claro/25 border border-sky-400/40 text-amber-300 flex items-center justify-center shrink-0">
+            <i data-lucide="sparkles" class="w-4 h-4"></i>
+          </span>
+          <div class="min-w-0">
+            <h2 id="aiModalTitle" class="text-sm font-bold text-white leading-tight">Guía IA del Campus ITSCe</h2>
+            <p class="text-[11px] text-slate-400 truncate">Pregunta por trámites, oficinas o edificios</p>
+          </div>
+        </div>
+        <button type="button" id="btnCloseAiModal" aria-label="Cerrar Guía IA" class="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Cuerpo desplazable -->
+      <div class="flex-1 overflow-y-auto overscroll-contain p-4 flex flex-col gap-3.5" style="touch-action: pan-y;">
+        <!-- Preguntas sugeridas -->
+        <div class="flex flex-col gap-1.5">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Preguntas sugeridas</span>
+          <div class="flex flex-col gap-1.5">
+            <button type="button" data-ai-prompt="Soy de nuevo ingreso y necesito mi constancia de estudios, ¿a dónde voy?" class="text-left px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-azul/40 border border-slate-700 hover:border-azul-claro text-xs text-slate-200 cursor-pointer transition-colors">
+              “Soy de nuevo ingreso y necesito mi constancia de estudios, ¿a dónde voy?”
+            </button>
+            <button type="button" data-ai-prompt="¿Dónde puedo tramitar mi servicio social o residencias profesionales?" class="text-left px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-azul/40 border border-slate-700 hover:border-azul-claro text-xs text-slate-200 cursor-pointer transition-colors">
+              “¿Dónde puedo tramitar mi servicio social o residencias profesionales?”
+            </button>
+            <button type="button" data-ai-prompt="¿Dónde está la caja para pagar inscripción y cuál es su horario?" class="text-left px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-azul/40 border border-slate-700 hover:border-azul-claro text-xs text-slate-200 cursor-pointer transition-colors">
+              “¿Dónde está la caja para pagar inscripción y cuál es su horario?”
+            </button>
+          </div>
+        </div>
+
+        <!-- Estado de carga -->
+        <div id="aiLoadingState" class="hidden items-center gap-2 px-3 py-2.5 rounded-xl bg-azul/20 border border-azul-claro/40 text-xs text-sky-200">
+          <span class="w-2 h-2 rounded-full bg-sky-300 animate-ping"></span>
+          <span>Consultando el catálogo del campus…</span>
+        </div>
+
+        <!-- Tarjeta de respuesta -->
+        <div id="aiAnswerCard" class="hidden flex-col gap-2.5 rounded-xl bg-black/50 border border-azul-claro/50 p-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <span id="aiAnswerModeBadge" class="px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[10px] font-semibold">Guía IA</span>
+            <button type="button" id="btnAiListen" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs text-white font-medium cursor-pointer transition-colors">
+              <i data-lucide="volume-2" class="w-3.5 h-3.5 text-sky-300"></i>
+              <span>Escuchar</span>
+            </button>
+          </div>
+          <p id="aiAnswerText" class="text-sm text-white leading-relaxed"></p>
+          <p id="aiAnswerOffice" class="hidden text-xs text-sky-300 font-medium"></p>
+          <button type="button" id="btnAiRoute" class="hidden w-full mt-1 py-2.5 px-3 rounded-xl bg-azul hover:bg-azul-claro border border-sky-400/60 text-white text-xs font-bold items-center justify-center gap-2 shadow-lg cursor-pointer transition-colors">
+            <i data-lucide="navigation" class="w-4 h-4"></i>
+            <span id="btnAiRouteLabel">Trazar ruta ahora</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Pie fijo con formulario de pregunta -->
+      <form id="aiQuestionForm" class="shrink-0 p-3 border-t border-slate-800 bg-slate-900 flex items-center gap-2">
+        <button type="button" id="btnAiMic" title="Dictar pregunta" aria-label="Dictar pregunta por voz" class="hidden min-w-[44px] min-h-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white flex items-center justify-center cursor-pointer transition-colors shrink-0">
+          <i data-lucide="mic" class="w-4 h-4"></i>
+        </button>
+        <input
+          id="aiQuestionInput"
+          type="text"
+          maxlength="300"
+          required
+          autocomplete="off"
+          placeholder="Escribe tu pregunta (máx. 300 caracteres)…"
+          class="flex-1 min-w-0 bg-black/70 border border-slate-600 focus:border-azul-claro rounded-xl px-3 py-2.5 text-xs sm:text-sm text-white placeholder:text-slate-400 focus:outline-none"
+        >
+        <button type="submit" id="btnAiSubmit" aria-label="Enviar pregunta" class="min-w-[44px] min-h-[44px] px-3 rounded-xl bg-azul hover:bg-azul-claro border border-sky-400/50 text-white flex items-center justify-center cursor-pointer transition-colors shrink-0">
+          <i data-lucide="send" class="w-4 h-4"></i>
+        </button>
+      </form>
     </section>
 
     <!-- Panel Administrativo Protegido (Supabase Auth) -->

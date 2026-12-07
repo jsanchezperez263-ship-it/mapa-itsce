@@ -26,6 +26,7 @@ import { registerPwaServiceWorker } from './services/pwa';
 import { VoiceNavigator } from './services/voice-navigator';
 import type { BuildingProfile, CampusDataSource, CampusDataset, CampusNode, GraphAnchor, Route } from './types/map';
 import { createAdminPanel, type AdminPickKind } from './ui/admin-panel';
+import { createAiAssistantModal } from './ui/ai-assistant-modal';
 import { createBuildingDrawer } from './ui/building-drawer';
 import { byId } from './ui/dom';
 import { createNavigationBanner } from './ui/navigation-banner';
@@ -506,6 +507,42 @@ const buildingDrawer = createBuildingDrawer({
   },
 });
 
+/* ---------- Guía IA Conversacional ---------- */
+const aiModal = createAiAssistantModal({
+  getDataset: () => dataset,
+  onSpeak: (text) => {
+    voice.unlock();
+    voice.speak(text, { priority: 'high', force: true });
+  },
+  onRouteToNode: (nodeId) => {
+    viewport.focusOnNode(nodeId, { zoom: 4 });
+    if (gpsAnchor !== null) {
+      computeRoutes(GPS_ORIGIN_VALUE, nodeId);
+      return;
+    }
+    if (routeState.origin && routeState.origin !== nodeId) {
+      computeRoutes(routeState.origin, nodeId);
+      return;
+    }
+    commit({
+      origin: routeState.origin === nodeId ? null : routeState.origin,
+      destination: nodeId,
+      routes: null,
+      activeRouteIndex: 0,
+      resolvedOriginId: null,
+    });
+    setPlannerOpen(true);
+    flashInvalid(ui.start);
+    ui.start.focus();
+  },
+});
+
+byId('btnOpenAiGuide').addEventListener('click', () => {
+  buildingDrawer.close();
+  setPlannerOpen(false);
+  aiModal.open();
+});
+
 /* ---------- Panel Administrativo (Supabase Auth + captura en mapa) ---------- */
 let pendingMapPick: AdminPickKind | null = null;
 
@@ -884,6 +921,7 @@ if (import.meta.env.DEV || !tracker.isCalibrated) {
 window.addEventListener('beforeunload', () => {
   voice.destroy();
   navBanner.destroy();
+  aiModal.destroy();
   tracker.destroy();
   adminPanel.destroy();
 });

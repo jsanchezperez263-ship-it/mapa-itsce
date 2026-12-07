@@ -17,6 +17,7 @@
     "vite": "^8.4.1"
   },
   "dependencies": {
+    "@google/genai": "^2.32.0",
     "@supabase/supabase-js": "^2.109.0",
     "lucide": "^1.87.0"
   }
